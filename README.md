@@ -24,6 +24,7 @@ Your notes are plain Markdown files. You own them, any app can read them, and no
 - Notebooks and sub-notebooks (plain folders), tags, seven colours, pin, archive and trash
 - Search with recent searches, grid or list view, four sort orders, adjustable preview lines and text size
 - Tasks screen that collects every checklist item from all notes
+- Books: read PDFs like a paper book, with curling page turns, two facing pages in landscape, paper, white and night themes, bookmarks and the last page remembered
 
 ### Reminders and quick access
 - Reminders that ring on time (also after a restart), and notes pinned to the notification panel
