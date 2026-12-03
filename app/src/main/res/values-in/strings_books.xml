@@ -3,7 +3,7 @@
     <!-- Buku: perpustakaan dan pembaca PDF -->
     <string name="menu_books">Buku</string>
     <string name="books_open">Buka PDF</string>
-    <string name="books_empty">Belum ada buku.\n\nKetuk + untuk membuka PDF. Buku yang Anda baca tersimpan di sini, lengkap dengan halaman terakhir dan penandanya.\n\nAnda juga bisa membuka PDF dengan OmniNote dari pengelola file.</string>
+    <string name="books_empty">Ketuk + untuk membuka PDF. Buku yang Anda baca tersimpan di sini, lengkap dengan halaman terakhir dan penandanya.\n\nAnda juga bisa membuka PDF dengan OmniNote dari pengelola file.</string>
     <string name="books_progress">hlm. %1$d / %2$d</string>
     <string name="books_new">Belum dibaca</string>
     <string name="books_remove_title">Hapus dari Buku?</string>
@@ -32,4 +32,17 @@
     <string name="book_theme_night">Malam</string>
     <string name="book_goto_hint">Halaman (1–%1$d)</string>
     <string name="book_go">Buka</string>
+    <string name="book_left">sisa %1$d</string>
+    <string name="book_last_page">Hlm. terakhir</string>
+    <string name="book_back_to">← Hlm. %1$d</string>
+    <string name="book_theme_dusk">Senja (lampu malam)</string>
+    <string name="book_menu_brightness">Kecerahan</string>
+    <string name="book_brightness_system">Ikuti sistem</string>
+    <string name="book_menu_volume">Tombol volume membalik halaman</string>
+    <string name="books_empty_title">Rak Anda masih kosong</string>
+    <string name="books_continue">Lanjutkan membaca</string>
+    <string name="books_percent">%1$d%%</string>
+    <string name="books_finished">Selesai</string>
+    <string name="books_open_start">Buka dari awal</string>
+    <string name="books_remove_shelf">Hapus dari rak</string>
 </resources>

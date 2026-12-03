@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dibacakan TalkBack untuk satu butir daftar centang di layar Tugas -->
+    <string name="fix_polish_task_done">Selesai: %1$s, di %2$s</string>
+    <string name="fix_polish_task_open">Belum selesai: %1$s, di %2$s</string>
+</resources>
