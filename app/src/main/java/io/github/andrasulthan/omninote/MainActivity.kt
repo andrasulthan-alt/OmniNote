@@ -806,26 +806,28 @@ class MainActivity : Activity() {
         val popup = PopupMenu(this, anchor)
         val menu = popup.menu
         menu.add(0, MENU_TASKS, 0, R.string.menu_tasks)
-        menu.add(0, MENU_NOTEBOOK, 1, R.string.menu_new_notebook)
-        menu.add(0, MENU_SORT, 2, R.string.menu_sort)
-        menu.add(0, MENU_LAYOUT, 3, if (store.gridLayout) R.string.menu_list else R.string.menu_grid)
-        menu.add(0, MENU_COLOR, 4, R.string.menu_default_color)
-        menu.add(0, MENU_PREVIEW, 5, R.string.menu_preview)
-        menu.add(0, MENU_FONT, 6, R.string.menu_font)
-        menu.add(0, MENU_APP_LOCK, 7, R.string.menu_app_lock)
-        menu.add(0, MENU_VAULT, 8, R.string.menu_vault)
-        menu.add(0, MENU_SYNC, 9, R.string.menu_sync)
-        menu.add(0, MENU_IMPORT, 10, R.string.menu_import)
-        menu.add(0, MENU_EXPORT_ALL, 11, R.string.menu_export_all)
-        menu.add(0, MENU_BACKUP, 12, R.string.menu_backup)
-        menu.add(0, MENU_FOLDER, 13, R.string.menu_choose_folder)
-        if (store.treeUri != null) menu.add(0, MENU_INTERNAL, 14, R.string.menu_internal)
+        menu.add(0, MENU_BOOKS, 1, R.string.menu_books)
+        menu.add(0, MENU_NOTEBOOK, 2, R.string.menu_new_notebook)
+        menu.add(0, MENU_SORT, 3, R.string.menu_sort)
+        menu.add(0, MENU_LAYOUT, 4, if (store.gridLayout) R.string.menu_list else R.string.menu_grid)
+        menu.add(0, MENU_COLOR, 5, R.string.menu_default_color)
+        menu.add(0, MENU_PREVIEW, 6, R.string.menu_preview)
+        menu.add(0, MENU_FONT, 7, R.string.menu_font)
+        menu.add(0, MENU_APP_LOCK, 8, R.string.menu_app_lock)
+        menu.add(0, MENU_VAULT, 9, R.string.menu_vault)
+        menu.add(0, MENU_SYNC, 10, R.string.menu_sync)
+        menu.add(0, MENU_IMPORT, 11, R.string.menu_import)
+        menu.add(0, MENU_EXPORT_ALL, 12, R.string.menu_export_all)
+        menu.add(0, MENU_BACKUP, 13, R.string.menu_backup)
+        menu.add(0, MENU_FOLDER, 14, R.string.menu_choose_folder)
+        if (store.treeUri != null) menu.add(0, MENU_INTERNAL, 15, R.string.menu_internal)
         if (filter == FILTER_TRASH && trashNotes.isNotEmpty()) {
-            menu.add(0, MENU_EMPTY_TRASH, 15, R.string.empty_trash)
+            menu.add(0, MENU_EMPTY_TRASH, 16, R.string.empty_trash)
         }
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_TASKS -> startActivity(Intent(this, TasksActivity::class.java))
+                MENU_BOOKS -> startActivity(Intent(this, BooksActivity::class.java))
                 MENU_NOTEBOOK -> askNotebookName { path ->
                     filter = PREFIX_BOOK + path
                     runThenReload { store.createNotebook(path) }
@@ -1371,6 +1373,7 @@ class MainActivity : Activity() {
         private const val MENU_IMPORT = 14
         private const val MENU_EXPORT_ALL = 15
         private const val MENU_BACKUP = 16
+        private const val MENU_BOOKS = 17
         private const val SYNCTHING_PAGE = "https://github.com/researchxxl/syncthing-android/releases"
         private val SYNCTHING_PACKAGES = listOf(
             "com.github.catfriend1.syncthingfork",

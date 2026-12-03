@@ -1309,6 +1309,11 @@ class EditorActivity : Activity() {
         // A bare web address at the end of a sentence takes the full stop or comma with it.
         val trimmed = url.trim().trimEnd('.', ',', ';', ':', '!', '?', '\'', '"')
         if (trimmed.isEmpty()) return
+        if (isPdfLink(trimmed) && openPdfLink(trimmed)) return
+        openWebLink(trimmed)
+    }
+
+    private fun openWebLink(trimmed: String) {
         val full = if (SCHEME.containsMatchIn(trimmed)) trimmed else "https://$trimmed"
         if (full.startsWith("file:", ignoreCase = true) || full.startsWith("content:", ignoreCase = true)) {
             Toast.makeText(this, R.string.error_link, Toast.LENGTH_SHORT).show()
@@ -1319,6 +1324,61 @@ class EditorActivity : Activity() {
         } catch (e: Exception) {
             Toast.makeText(this, R.string.error_link, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun isPdfLink(target: String): Boolean =
+        target.substringBefore('#').substringBefore('?').endsWith(".pdf", ignoreCase = true)
+
+    /**
+     * Opens a linked PDF in the book reader: a file in the attachments folder, or a document
+     * OmniNote keeps lasting access to (a book from Books). Returns false to treat it as a usual link.
+     */
+    private fun openPdfLink(target: String): Boolean {
+        if (SCHEME.containsMatchIn(target)) {
+            if (!target.startsWith("content:", ignoreCase = true)) return false
+            val uri = try {
+                Uri.parse(target)
+            } catch (e: Exception) {
+                return false
+            }
+            if (!BookLibrary.hasLastingAccess(this, uri)) return false
+            save()
+            startActivity(Intent(this, BookActivity::class.java).setData(uri))
+            return true
+        }
+        // An attachment, like "attachments/Book.pdf". The reader needs a file it can page through,
+        // so a private copy is made in the cache first.
+        val name = try {
+            Uri.decode(target.substringAfterLast('/'))
+        } catch (e: Exception) {
+            target.substringAfterLast('/')
+        }
+        save()
+        inBackground({
+            try {
+                store.openAttachment(target)?.use { input ->
+                    val dir = File(cacheDir, "books").apply { mkdirs() }
+                    val copy = File(dir, "note-" + BookLibrary.hash(name) + ".pdf")
+                    copy.outputStream().use { input.copyTo(it) }
+                    copy
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }) { copy ->
+            if (copy == null) {
+                // Not an attachment after all: a web address without "https://" in front.
+                openWebLink(target)
+            } else {
+                startActivity(
+                    Intent(this, BookActivity::class.java)
+                        .putExtra(BookActivity.EXTRA_FILE, copy.path)
+                        .putExtra(BookActivity.EXTRA_KEY, "note:$name")
+                        .putExtra(BookActivity.EXTRA_TITLE, BookLibrary.cleanTitle(name))
+                )
+            }
+        }
+        return true
     }
 
     /** Opens the note with this title, or starts a new one when it does not exist yet. */
