@@ -53,6 +53,23 @@
             android:exported="false" />
 
         <activity
+            android:name=".BooksActivity"
+            android:exported="false" />
+
+        <!-- The reader rebuilds itself on rotation (portrait shows one page, landscape an open book). -->
+        <activity
+            android:name=".BookActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".DrawActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="false" />
