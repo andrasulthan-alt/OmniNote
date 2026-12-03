@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Buku: perpustakaan dan pembaca PDF -->
+    <string name="menu_books">Buku</string>
+    <string name="books_open">Buka PDF</string>
+    <string name="books_empty">Belum ada buku.\n\nKetuk + untuk membuka PDF. Buku yang Anda baca tersimpan di sini, lengkap dengan halaman terakhir dan penandanya.\n\nAnda juga bisa membuka PDF dengan OmniNote dari pengelola file.</string>
+    <string name="books_progress">hlm. %1$d / %2$d</string>
+    <string name="books_new">Belum dibaca</string>
+    <string name="books_remove_title">Hapus dari Buku?</string>
+    <string name="books_remove_message">“%1$s” dihapus dari daftar. File PDF-nya sendiri tidak dihapus.</string>
+    <string name="books_remove">Hapus</string>
+    <string name="books_no_picker">Tidak ada aplikasi di ponsel ini untuk memilih PDF.</string>
+    <string name="book_untitled">Buku</string>
+    <string name="book_loading">Membuka…</string>
+    <string name="book_error_access">OmniNote tidak bisa lagi membaca file ini. Mungkin sudah dipindahkan atau dihapus. Buka lagi dengan + di Buku.</string>
+    <string name="book_error_password">PDF ini dilindungi kata sandi. OmniNote tidak bisa membuka PDF yang dilindungi.</string>
+    <string name="book_error_damaged">PDF ini tidak bisa dibuka. Filenya mungkin rusak atau bukan PDF.</string>
+    <string name="book_error_page">Ada halaman yang tidak bisa ditampilkan.</string>
+    <string name="book_page">%1$d / %2$d</string>
+    <string name="book_pages">%1$d–%2$d / %3$d</string>
+    <string name="book_bookmark_add">Tandai halaman ini</string>
+    <string name="book_bookmark_remove">Hapus penanda</string>
+    <string name="book_bookmark_added">Halaman %1$d ditandai</string>
+    <string name="book_bookmark_removed">Penanda dihapus</string>
+    <string name="book_bookmarks_empty">Belum ada penanda. Ketuk pita di atas untuk menandai halaman.</string>
+    <string name="book_bookmark_item">Halaman %1$d</string>
+    <string name="book_menu_bookmarks">Penanda</string>
+    <string name="book_menu_goto">Ke halaman</string>
+    <string name="book_menu_theme">Tema baca</string>
+    <string name="book_theme_paper">Kertas</string>
+    <string name="book_theme_white">Putih</string>
+    <string name="book_theme_night">Malam</string>
+    <string name="book_goto_hint">Halaman (1–%1$d)</string>
+    <string name="book_go">Buka</string>
+</resources>
