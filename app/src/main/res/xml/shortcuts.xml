@@ -8,8 +8,12 @@
         android:shortcutShortLabel="@string/shortcut_new_note">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetClass="io.github.andrasulthan.omninote.EditorActivity"
-            android:targetPackage="io.github.andrasulthan.omninote" />
+            android:targetClass="io.github.andrasulthan.omninote.ShortcutActivity"
+            android:targetPackage="io.github.andrasulthan.omninote">
+            <extra
+                android:name="open"
+                android:value="note" />
+        </intent>
     </shortcut>
 
     <shortcut
@@ -19,11 +23,11 @@
         android:shortcutShortLabel="@string/shortcut_new_list">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetClass="io.github.andrasulthan.omninote.EditorActivity"
+            android:targetClass="io.github.andrasulthan.omninote.ShortcutActivity"
             android:targetPackage="io.github.andrasulthan.omninote">
             <extra
-                android:name="new_checklist"
-                android:value="yes" />
+                android:name="open"
+                android:value="list" />
         </intent>
     </shortcut>
 
@@ -34,7 +38,11 @@
         android:shortcutShortLabel="@string/shortcut_tasks">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetClass="io.github.andrasulthan.omninote.TasksActivity"
-            android:targetPackage="io.github.andrasulthan.omninote" />
+            android:targetClass="io.github.andrasulthan.omninote.ShortcutActivity"
+            android:targetPackage="io.github.andrasulthan.omninote">
+            <extra
+                android:name="open"
+                android:value="tasks" />
+        </intent>
     </shortcut>
 </shortcuts>
