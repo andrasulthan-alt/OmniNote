@@ -10,4 +10,11 @@
         <item name="android:navigationBarColor">#000000</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+
+    <!-- Home screen widgets follow the phone's light or dark mode. -->
+    <color name="widget_surface">#FFFFFFFF</color>
+    <color name="widget_stroke">#FFDDDDDD</color>
+    <color name="widget_text">#FF000000</color>
+    <color name="widget_muted">#B3000000</color>
+    <color name="widget_press">#1F000000</color>
 </resources>

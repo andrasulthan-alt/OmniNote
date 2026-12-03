@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Spoken by TalkBack for a checklist item in the Tasks list -->
+    <string name="fix_polish_task_done">Done: %1$s, in %2$s</string>
+    <string name="fix_polish_task_open">Not done: %1$s, in %2$s</string>
+</resources>

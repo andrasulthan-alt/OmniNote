@@ -3,7 +3,7 @@
     <!-- Books: library and PDF reader -->
     <string name="menu_books">Books</string>
     <string name="books_open">Open PDF</string>
-    <string name="books_empty">No books yet.\n\nTap + to open a PDF. Books you read stay here, with your last page and bookmarks.\n\nYou can also open a PDF with OmniNote from your file manager.</string>
+    <string name="books_empty">Tap + to open a PDF. Books you read stay here, with your last page and bookmarks.\n\nYou can also open a PDF with OmniNote from your file manager.</string>
     <string name="books_progress">p. %1$d / %2$d</string>
     <string name="books_new">Not started</string>
     <string name="books_remove_title">Remove from Books?</string>
@@ -32,4 +32,17 @@
     <string name="book_theme_night">Night</string>
     <string name="book_goto_hint">Page (1–%1$d)</string>
     <string name="book_go">Go</string>
+    <string name="book_left">%1$d left</string>
+    <string name="book_last_page">Last page</string>
+    <string name="book_back_to">← Page %1$d</string>
+    <string name="book_theme_dusk">Dusk (night light)</string>
+    <string name="book_menu_brightness">Brightness</string>
+    <string name="book_brightness_system">Follow system</string>
+    <string name="book_menu_volume">Volume keys turn pages</string>
+    <string name="books_empty_title">Your shelf is empty</string>
+    <string name="books_continue">Continue reading</string>
+    <string name="books_percent">%1$d%%</string>
+    <string name="books_finished">Finished</string>
+    <string name="books_open_start">Open from the start</string>
+    <string name="books_remove_shelf">Remove from shelf</string>
 </resources>
