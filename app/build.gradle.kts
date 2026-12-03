@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.andrasulthan.omninote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.0.8"
+        versionCode = 19
+        versionName = "1.0.9"
     }
 
     signingConfigs {
@@ -29,6 +29,7 @@ android {
 
     buildTypes {
         release {
+            vcsInfo.include = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -48,6 +49,18 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+        // No runtime null checks on Java calls and parameters: smaller and faster code, same behaviour.
+        freeCompilerArgs += listOf("-Xno-param-assertions", "-Xno-call-assertions", "-Xno-receiver-assertions")
+    }
+
+    packaging {
+        resources {
+            // Kotlin metadata files are only used by reflection, which this app never does.
+            excludes += setOf(
+                "kotlin/**", "**/*.kotlin_builtins", "kotlin-tooling-metadata.json",
+                "META-INF/*.version", "META-INF/version-control-info.textproto", "DebugProbesKt.bin"
+            )
+        }
     }
 
     dependenciesInfo {
