@@ -141,7 +141,18 @@ class PageCurlView(ctx: Context) : View(ctx) {
     private val touchSlop = config.scaledTouchSlop.toFloat()
     private val doubleTapSlop = config.scaledDoubleTapSlop.toFloat()
     private val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+    private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
     private val flingSpeed = 500f * density
+
+    // First or last page: the book gives a little under the finger instead of turning.
+    private var pull = 0f
+    private var pullSign = 0f
+    private var pullOrigin = 0f
+    private var pullAnimating = false
+    private var pullBump = false
+    private var pullFrom = 0f
+    private var pullStart = 0L
+    private val pullMax = 28f * density
     private val singleTapTask = Runnable {
         tapPending = false
         listener?.onCenterTap()
@@ -180,7 +191,9 @@ class PageCurlView(ctx: Context) : View(ctx) {
                 panY = 0f
                 setDetail(null)
             }
-            postDelayed(settleTask, SETTLE_MS)
+            // The finger left on the glass pans a zoomed page, and never turns one.
+            mode = if (zoom > 1f) MODE_PAN else MODE_IGNORE
+            scheduleSettle()
             invalidate()
         }
     }).apply { isQuickScaleEnabled = false }
@@ -204,7 +217,7 @@ class PageCurlView(ctx: Context) : View(ctx) {
     private val flapShadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = flapShade }
     private val foldShadow = LinearGradient(
         0f, 0f, 1f, 0f,
-        intArrayOf(0x66000000, 0x22000000, 0x00000000),
+        intArrayOf(0x55000000, 0x1C000000, 0x00000000),
         floatArrayOf(0f, 0.35f, 1f),
         Shader.TileMode.CLAMP
     )
@@ -326,7 +339,8 @@ class PageCurlView(ctx: Context) : View(ctx) {
     fun setTheme(desk: Int, paper: Int, filter: ColorFilter?) {
         deskColor = desk
         paperPaint.color = paper
-        backTintPaint.color = (paper and 0x00FFFFFF) or (0xD8 shl 24)
+        // The back of a single-sided page: blank paper with the print barely showing through.
+        backTintPaint.color = (paper and 0x00FFFFFF) or (0xEE shl 24)
         edgePaint.color = blend(paper, 0xFF000000.toInt(), 0.14f)
         edgeLinePaint.color = blend(paper, 0xFF000000.toInt(), 0.32f)
         detailPaint.colorFilter = filter
@@ -456,8 +470,13 @@ class PageCurlView(ctx: Context) : View(ctx) {
     fun turnBy(forward: Boolean): Boolean {
         if (pageCount == 0 || sheetW == 0) return false
         if (turning) finishTurnNow()
-        if (forward && position >= maxPosition()) return false
-        if (!forward && position <= 0) return false
+        // A key pressed while a finger holds a page: the finger lets go of it.
+        if (mode == MODE_TURN) mode = MODE_IGNORE
+        if ((forward && position >= maxPosition()) || (!forward && position <= 0)) {
+            // Nothing to turn to: the book only nudges, so the tap or key press is not lost silently.
+            if (zoom <= 1f && mode != MODE_PULL && !pullAnimating) animatePull(if (forward) -pullMax * 0.4f else pullMax * 0.4f, true)
+            return false
+        }
         cancelTap()
         beginTurn(forward, true, sheetH * 0.12f)
         listener?.onTurnStarted()
@@ -522,9 +541,19 @@ class PageCurlView(ctx: Context) : View(ctx) {
         endTurn()
     }
 
+    /**
+     * How far the finger travels for a whole turn. The corner moves with the finger (two sheet
+     * widths: from the right edge to the left edge of the open book). Turning back on a single
+     * page, the returning edge follows the finger instead, so the page arrives under it.
+     */
+    private fun turnReach(): Float {
+        val w = max(1f, sheetW.toFloat())
+        return if (!turnForward && !twoPage) w else 2f * w
+    }
+
     private fun dragTurn(x: Float, y: Float) {
-        val w = max(1f, width.toFloat())
-        turnU = if (turnForward) (downX - x) / w else 1f - (x - downX) / w
+        val reach = turnReach()
+        turnU = if (turnForward) (downX - x) / reach else 1f - (x - downX) / reach
         turnU = turnU.coerceIn(0f, 1f)
         turnV = (y - downY) * FOLLOW_Y
     }
@@ -533,10 +562,56 @@ class PageCurlView(ctx: Context) : View(ctx) {
         val target = when {
             vx < -flingSpeed -> 1f
             vx > flingSpeed -> 0f
-            turnForward -> if (turnU > 0.25f) 1f else 0f
-            else -> if (turnU < 0.75f) 0f else 1f
+            turnForward -> if (turnU > 0.2f) 1f else 0f
+            else -> if (turnU < 0.8f) 0f else 1f
         }
         startTurnAnimation(target, (110 + 380 * abs(target - turnU)).toLong(), false)
+    }
+
+    // ---------- Resistance at the first and last page ----------
+
+    /** Paper gives a little, then less and less: the offset never passes pullMax. */
+    private fun dragPull(x: Float) {
+        val d = max(0f, (x - pullOrigin) * pullSign)
+        pull = pullSign * pullMax * d / (d + pullMax * 2f)
+        invalidate()
+    }
+
+    private fun animatePull(from: Float, bump: Boolean) {
+        pullAnimating = true
+        pullBump = bump
+        pullFrom = from
+        pullStart = AnimationUtils.currentAnimationTimeMillis()
+        postInvalidateOnAnimation()
+    }
+
+    private fun stepPullAnimation() {
+        if (!pullAnimating) return
+        val t = ((AnimationUtils.currentAnimationTimeMillis() - pullStart).toFloat() /
+            (if (pullBump) BUMP_MS else PULL_MS)).coerceIn(0f, 1f)
+        val rest = 1f - t
+        pull = if (pullBump) pullFrom * sin(Math.PI.toFloat() * t) else pullFrom * rest * rest * rest
+        if (t >= 1f) {
+            pullAnimating = false
+            pull = 0f
+        } else {
+            postInvalidateOnAnimation()
+        }
+    }
+
+    /**
+     * Puts the book at rest at once: a turn in progress lands where it was heading (a page still
+     * under the finger falls back), and taps and the edge resistance are dropped. For the screen
+     * going away mid-gesture.
+     */
+    fun settle() {
+        cancelTap()
+        if (turning) finishTurnNow()
+        // A finger still down is ignored until it lifts; the next touch starts afresh.
+        mode = MODE_IGNORE
+        pullAnimating = false
+        pull = 0f
+        invalidate()
     }
 
     // ---------- Zoom ----------
@@ -589,7 +664,7 @@ class PageCurlView(ctx: Context) : View(ctx) {
             zoom = zoomTo
             panX = panToX
             panY = panToY
-            if (zoom > 1f) postDelayed(settleTask, SETTLE_MS)
+            if (zoom > 1f) scheduleSettle()
         } else {
             postInvalidateOnAnimation()
         }
@@ -662,6 +737,11 @@ class PageCurlView(ctx: Context) : View(ctx) {
 
     // ---------- Touch ----------
 
+    private fun scheduleSettle() {
+        removeCallbacks(settleTask)
+        postDelayed(settleTask, SETTLE_MS)
+    }
+
     private fun cancelTap() {
         tapPending = false
         secondTap = false
@@ -721,6 +801,15 @@ class PageCurlView(ctx: Context) : View(ctx) {
                         dragTurn(px, py)
                         invalidate()
                     }
+                    MODE_PULL -> dragPull(px)
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // A second finger before anything started means a pinch or a stray touch, never a turn
+                // or a tap. A page already turning keeps following the first finger.
+                if (mode == MODE_NONE) {
+                    cancelTap()
+                    mode = MODE_IGNORE
                 }
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -732,9 +821,13 @@ class PageCurlView(ctx: Context) : View(ctx) {
                         val px = e.getX(other)
                         val py = e.getY(other)
                         if (mode == MODE_TURN) {
-                            val w = max(1f, width.toFloat())
-                            downX = if (turnForward) turnU * w + px else px - (1f - turnU) * w
+                            val reach = turnReach()
+                            downX = if (turnForward) turnU * reach + px else px - (1f - turnU) * reach
                             downY = py - turnV / FOLLOW_Y
+                        } else if (mode == MODE_PULL) {
+                            // Keep the offset where it is.
+                            val d = abs(pull) * pullMax * 2f / max(1f, pullMax - abs(pull))
+                            pullOrigin = px - pullSign * d
                         }
                         lastX = px
                         lastY = py
@@ -743,7 +836,10 @@ class PageCurlView(ctx: Context) : View(ctx) {
             }
             MotionEvent.ACTION_UP -> {
                 when (mode) {
-                    MODE_NONE -> if (secondTap) {
+                    MODE_NONE -> if (e.eventTime - e.downTime >= longPressTimeout) {
+                        // A finger resting on the page is not a tap.
+                        secondTap = false
+                    } else if (secondTap) {
                         secondTap = false
                         toggleZoom(e.x, e.y)
                     } else {
@@ -753,13 +849,15 @@ class PageCurlView(ctx: Context) : View(ctx) {
                         vt.computeCurrentVelocity(1000)
                         releaseTurn(vt.getXVelocity(activePointer))
                     }
-                    MODE_PAN, MODE_SCALE -> if (zoom > 1f) postDelayed(settleTask, SETTLE_MS)
+                    MODE_PULL -> animatePull(pull, false)
+                    MODE_PAN, MODE_SCALE -> if (zoom > 1f) scheduleSettle()
                 }
                 mode = MODE_NONE
                 activePointer = -1
             }
             MotionEvent.ACTION_CANCEL -> {
                 if (mode == MODE_TURN) startTurnAnimation(if (turnForward) 0f else 1f, 200L, false)
+                if (mode == MODE_PULL) animatePull(pull, false)
                 mode = MODE_NONE
                 activePointer = -1
                 secondTap = false
@@ -780,16 +878,21 @@ class PageCurlView(ctx: Context) : View(ctx) {
             return
         }
         if (abs(dx) <= abs(dy)) {
-            mode = MODE_IGNORE
-            return
-        }
-        // The half where the finger went down decides the direction, like reaching for a page edge.
-        val forward = downX >= width / 2f
-        if ((forward && position >= maxPosition()) || (!forward && position <= 0)) {
+            // Mostly vertical: a scroll or a reach for the system bars, not a turn.
             mode = MODE_IGNORE
             return
         }
         cancelTap()
+        // Swiping left turns forward and swiping right turns back, wherever the finger went down.
+        val forward = dx < 0f
+        if ((forward && position >= maxPosition()) || (!forward && position <= 0)) {
+            mode = MODE_PULL
+            pullSign = if (forward) -1f else 1f
+            pullOrigin = px
+            pullAnimating = false
+            pull = 0f
+            return
+        }
         val yOnPage = (downY - leafY).coerceIn(0f, sheetH.toFloat())
         val atBottom = yOnPage > sheetH / 2f
         val cornerY = if (atBottom) sheetH.toFloat() else 0f
@@ -798,6 +901,9 @@ class PageCurlView(ctx: Context) : View(ctx) {
         beginTurn(forward, atBottom, sheetH * (0.05f + 0.15f * near))
         mode = MODE_TURN
         listener?.onTurnStarted()
+        // Count from here, so the page does not jump by the touch slop when it starts to follow.
+        downX = px
+        downY = py
         dragTurn(px, py)
         invalidate()
     }
@@ -847,6 +953,7 @@ class PageCurlView(ctx: Context) : View(ctx) {
         if (sheetW == 0 || pageCount == 0) return
         stepTurnAnimation()
         stepZoomAnimation()
+        stepPullAnimation()
 
         val w = sheetW.toFloat()
         val h = sheetH.toFloat()
@@ -872,13 +979,22 @@ class PageCurlView(ctx: Context) : View(ctx) {
             canvas.translate(panX, panY)
             canvas.scale(zoom, zoom)
         }
-        canvas.translate(leafX, leafY)
+        canvas.translate(leafX + pull, leafY)
 
-        // Sheets lying on the desk, with the edges of the pages before and after them.
-        if (hasLeft) drawSheetBase(canvas, -w, w, h, max(0, leftIndex), true)
-        if (hasFront && (!curling || hasUnder || !twoPage)) {
-            val after = pageCount - 1 - (if (curling) underIndex else frontIndex)
-            drawSheetBase(canvas, 0f, w, h, max(0, after), false)
+        // Sheets lying on the desk, with the edges of the pages before and after them. Past the
+        // middle of a turn they already count the leaf as turned, so nothing changes when it lands;
+        // a side that gains or loses its only sheet fades in or out with the turn.
+        val late = turning && turnU >= 0.5f
+        if (hasLeft) {
+            drawSheetBase(canvas, -w, w, h, max(0, if (late && hasBack) backIndex else leftIndex), true, 1f)
+        } else if (twoPage && turning && hasFront) {
+            val fadeIn = (2f * turnU - 1f).coerceIn(0f, 1f)
+            if (fadeIn > 0f) drawSheetBase(canvas, -w, w, h, max(0, backIndex), true, fadeIn)
+        }
+        if (hasFront) {
+            val strength = if (curling && !hasUnder) (1f - 2f * turnU).coerceIn(0f, 1f) else 1f
+            val after = pageCount - 1 - (if (late && hasUnder) underIndex else frontIndex)
+            if (strength > 0f) drawSheetBase(canvas, 0f, w, h, max(0, after), false, strength)
         }
 
         if (hasLeft) {
@@ -909,7 +1025,10 @@ class PageCurlView(ctx: Context) : View(ctx) {
         }
     }
 
-    private fun drawSheetBase(canvas: Canvas, x: Float, w: Float, h: Float, pagesBeyond: Int, leftSide: Boolean) {
+    private fun drawSheetBase(canvas: Canvas, x: Float, w: Float, h: Float, pagesBeyond: Int, leftSide: Boolean, strength: Float) {
+        dropPaint.alpha = (0x14 * strength).toInt()
+        edgePaint.alpha = (255 * strength).toInt()
+        edgeLinePaint.alpha = (255 * strength).toInt()
         // Soft drop shadow: a few widening rectangles.
         for (i in 1..3) {
             val d = dpf(1.2f * i)
@@ -1018,6 +1137,20 @@ class PageCurlView(ctx: Context) : View(ctx) {
         gradMatrix.postTranslate(geo.mx, geo.my)
         flapShadePaint.alpha = alpha
         drawInGradientFrame(canvas, flapPath, flapShadePaint)
+
+        if (twoPage) {
+            // Where the leaf lies on the left, it takes on that page's gutter shade, and its ribbon
+            // shows as it lands, so the open book looks the same before and after the turn.
+            canvas.save()
+            canvas.clipPath(flapPath)
+            canvas.drawRect(-w * 0.07f, 0f, 0f, h, spineLeftPaint)
+            if (hasBack && marks.getOrElse(backIndex) { false } && alpha < 255) {
+                ribbonPaint.alpha = 255 - alpha
+                canvas.drawPath(ribbonLeft, ribbonPaint)
+                ribbonPaint.alpha = 255
+            }
+            canvas.restore()
+        }
         canvas.restore()
     }
 
@@ -1040,6 +1173,9 @@ class PageCurlView(ctx: Context) : View(ctx) {
         private const val MODE_PAN = 2
         private const val MODE_SCALE = 3
         private const val MODE_IGNORE = 4
+        private const val MODE_PULL = 5
+        private const val PULL_MS = 280L
+        private const val BUMP_MS = 260L
         private const val EDGE = 0.25f
         private const val FOLLOW_Y = 0.6f
         private const val TAP_TURN_MS = 480L

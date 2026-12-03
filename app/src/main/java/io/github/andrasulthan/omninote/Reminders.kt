@@ -176,6 +176,28 @@ object Reminders {
         manager(ctx).cancel(code(id) + 1)
     }
 
+    /**
+     * Sets every future reminder again (same alarm, so nothing rings twice). Called when the app
+     * opens, because some phones (Huawei, Samsung battery savers) drop the alarms of apps they stop.
+     */
+    fun rescheduleFuture(ctx: Context) {
+        val notes = try {
+            NoteStore(ctx).list()
+        } catch (e: Exception) {
+            return
+        }
+        val now = System.currentTimeMillis()
+        for (note in notes) {
+            if (note.meta.remind <= now) continue
+            try {
+                val title = if (note.meta.vault) ctx.getString(R.string.locked_note) else note.title
+                schedule(ctx, note.id, title, note.meta.remind)
+            } catch (e: Exception) {
+                // Try the next note.
+            }
+        }
+    }
+
     /** Sets every future reminder and pinned note again (after a restart or update). */
     fun restoreAll(ctx: Context) {
         val notes = try {
@@ -221,38 +243,57 @@ class ReminderReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
-                val store = NoteStore(context)
-                val raw = try {
-                    store.read(id)
-                } catch (e: Exception) {
-                    ""
-                }
-                val isLocked = Vault.isLocked(raw)
-                val text = if (isLocked) {
-                    ""
-                } else {
-                    val (_, content) = NoteMeta.parse(raw)
-                    Markdown.plain(NoteStore.split(content).second.trim().take(300))
-                }
-                val shownTitle = when {
-                    isLocked -> "🔒 " + context.getString(R.string.locked_note)
-                    title.isNotBlank() -> title
-                    else -> context.getString(R.string.app_name)
-                }
-                val shown = Reminders.showReminder(context, id, shownTitle, text)
-                // Keep the reminder in the note when it could not be shown, so it is not lost.
-                // Locked notes keep their reminder time readable outside the encrypted text, so it is cleared too.
-                if (shown && raw.isNotEmpty()) {
-                    try {
-                        store.updateMeta(id) { it.copy(remind = 0L) }
-                    } catch (e: Exception) {
-                        // The note may have moved; the reminder was still shown.
-                    }
-                }
+                ring(context, id, title)
+            } catch (e: Exception) {
+                // A broken note must never crash the app from the background.
             } finally {
                 pending.finish()
             }
         }.start()
+    }
+
+    private fun ring(context: Context, id: String, title: String) {
+        val store = NoteStore(context)
+        // A reminder of a note in an earlier notes location (the folder was switched), or of a
+        // note that is gone, stays quiet: tapping it could only show an error.
+        if (!store.owns(id)) {
+            Reminders.cancel(context, id)
+            return
+        }
+        val raw = try {
+            store.read(id)
+        } catch (e: java.io.FileNotFoundException) {
+            Reminders.cancel(context, id)
+            return
+        } catch (e: SecurityException) {
+            Reminders.cancel(context, id)
+            return
+        } catch (e: Exception) {
+            // The folder may be unavailable for a moment; still ring with the title kept in the alarm.
+            ""
+        }
+        val isLocked = Vault.isLocked(raw)
+        val text = if (isLocked) {
+            ""
+        } else {
+            val (_, content) = NoteMeta.parse(raw)
+            Markdown.plain(NoteStore.split(content).second.trim().take(300))
+        }
+        val shownTitle = when {
+            isLocked -> "🔒 " + context.getString(R.string.locked_note)
+            title.isNotBlank() -> title
+            else -> context.getString(R.string.app_name)
+        }
+        val shown = Reminders.showReminder(context, id, shownTitle, text)
+        // Keep the reminder in the note when it could not be shown, so it is not lost.
+        // Locked notes keep their reminder time readable outside the encrypted text, so it is cleared too.
+        if (shown && raw.isNotEmpty()) {
+            try {
+                store.updateMeta(id) { it.copy(remind = 0L) }
+            } catch (e: Exception) {
+                // The note may have moved; the reminder was still shown.
+            }
+        }
     }
 }
 

@@ -23,6 +23,7 @@ import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -36,10 +37,15 @@ class DrawActivity : Activity() {
     private val sizeViews = ArrayList<Pair<Float, View>>()
     private var path: String? = null
     private var saving = false
+    /** True once the drawing was saved or thrown away: no draft is kept then. */
+    private var done = false
+    /** Which drawing a draft belongs to: the note plus the drawing (empty for a new one). */
+    private var draftKey = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         path = intent.getStringExtra(EXTRA_PATH)
+        draftKey = (intent.getStringExtra(EXTRA_NOTE) ?: "") + "\n" + (path ?: "")
 
         val pad = Ui.dp(this, 16f)
         val small = Ui.dp(this, 8f)
@@ -117,7 +123,73 @@ class DrawActivity : Activity() {
         // The window exists only after setContentView, so system bars are styled here.
         darkSystemBars()
         loadExisting()
+        restoreDraft()
         updateTools()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Android may close the app in the background; keep the strokes so they come back.
+        if (!done && drawView.changed) writeDraft()
+    }
+
+    private fun draftFile(): File = File(filesDir, DRAFT)
+
+    private fun writeDraft() {
+        try {
+            val text = JSONObject().put("key", draftKey).put("data", drawView.toJson()).toString()
+            val file = draftFile()
+            val temp = File(filesDir, "$DRAFT.tmp")
+            temp.writeText(text)
+            if (!temp.renameTo(file)) {
+                file.writeText(text)
+                temp.delete()
+            }
+        } catch (e: Exception) {
+            // Only a safety copy; drawing goes on.
+        } catch (e: OutOfMemoryError) {
+            // A huge drawing: no safety copy this time.
+        }
+    }
+
+    /** Brings back the strokes of this same drawing when the app was closed before they were saved. */
+    private fun restoreDraft() {
+        try {
+            val file = draftFile()
+            if (!file.isFile) return
+            if (System.currentTimeMillis() - file.lastModified() > DRAFT_MAX_AGE) {
+                file.delete()
+                return
+            }
+            val json = JSONObject(file.readText())
+            if (json.optString("key") != draftKey) return
+            val data = json.optJSONObject("data") ?: return
+            drawView.load(data)
+            drawView.changed = true
+            Toast.makeText(this, R.string.draw_restored, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            // A broken draft is ignored.
+        } catch (e: OutOfMemoryError) {
+            // Same for one too big to read.
+        }
+    }
+
+    private fun deleteDraft() {
+        try {
+            val file = draftFile()
+            if (!file.isFile) return
+            // A draft of another drawing stays; only this drawing's own draft goes.
+            if (JSONObject(file.readText()).optString("key") == draftKey) file.delete()
+        } catch (e: Exception) {
+            draftFile().delete()
+        }
+    }
+
+    /** Leaves without saving, after the changes were confirmed to be thrown away. */
+    private fun discard() {
+        done = true
+        deleteDraft()
+        finish()
     }
 
     /** Black status and navigation bars with light icons. Some phones refuse; that is fine. */
@@ -237,13 +309,13 @@ class DrawActivity : Activity() {
 
     private fun confirmClose() {
         if (!drawView.changed) {
-            finish()
+            discard()
             return
         }
         AlertDialog.Builder(this)
             .setMessage(R.string.draw_discard)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.draw_discard_yes) { _, _ -> finish() }
+            .setPositiveButton(R.string.draw_discard_yes) { _, _ -> discard() }
             .show()
     }
 
@@ -281,6 +353,8 @@ class DrawActivity : Activity() {
                 if (isDestroyed) return@runOnUiThread
                 saving = false
                 if (ok) {
+                    done = true
+                    deleteDraft()
                     setResult(RESULT_OK, Intent().putExtra(EXTRA_PATH, target))
                     finish()
                 } else {
@@ -554,6 +628,10 @@ class DrawActivity : Activity() {
 
     companion object {
         const val EXTRA_PATH = "drawing_path"
+        /** Id of the note the drawing is for, so a kept draft returns to the same note. */
+        const val EXTRA_NOTE = "drawing_note"
+        private const val DRAFT = "drawing-draft.json"
+        private const val DRAFT_MAX_AGE = 7 * 24 * 60 * 60 * 1000L
         private const val UNITS = 1000f
         private const val OUTPUT_WIDTH = 1080f
         private const val ERASER = 18f

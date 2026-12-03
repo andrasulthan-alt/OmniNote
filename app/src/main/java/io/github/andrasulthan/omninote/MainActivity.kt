@@ -11,6 +11,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -22,6 +24,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.format.DateUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -68,6 +71,8 @@ class MainActivity : Activity() {
     /** The last listing failed (folder moved, removed, or its access lost after a restart). */
     private var folderFailed = false
     private var loadedOnce = false
+    /** The filter the chips were last drawn for. */
+    private var chipsFilter: String? = null
     private val refresher = object : Runnable {
         override fun run() {
             if (selected.isEmpty()) reload()
@@ -90,12 +95,25 @@ class MainActivity : Activity() {
         filter = savedInstanceState?.getString(KEY_FILTER) ?: FILTER_ALL
         val pad = Ui.dp(this, 20f)
         val small = Ui.dp(this, 8f)
-        val iconSize = Ui.dp(this, 44f)
+        val iconSize = Ui.touch(this)
+
+        // Alarms of a stopped app can be dropped by some phones; set future reminders again once per start.
+        if (!rescheduled) {
+            rescheduled = true
+            val app = applicationContext
+            Thread {
+                try {
+                    Reminders.rescheduleFuture(app)
+                } catch (e: Exception) {
+                    // Tried again at the next start.
+                }
+            }.start()
+        }
 
         val frame = FrameLayout(this).apply { setBackgroundColor(p.bg) }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, Ui.dp(context, 12f), pad, 0)
+            setPadding(pad, Ui.dp(context, 8f), pad, 0)
         }
 
         // Header: OMNINOTE ● ... search  more
@@ -106,29 +124,40 @@ class MainActivity : Activity() {
         val title = Ui.text(this, 26f, p.text, bold = true).apply {
             text = getString(R.string.app_name).uppercase()
             letterSpacing = 0.12f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         val dotSize = Ui.dp(this, 8f)
         val searchIcon = SearchIcon(this, p.text).apply {
             contentDescription = getString(R.string.search)
             setOnClickListener { toggleSearch() }
         }
+        Ui.iconButton(searchIcon, p)
         val more = Ui.text(this, 24f, p.text).apply {
             text = "⋯"
             gravity = Gravity.CENTER
             contentDescription = getString(R.string.more)
             setOnClickListener { showMenu(it) }
         }
-        header.addView(title)
-        header.addView(Ui.dot(this), LinearLayout.LayoutParams(dotSize, dotSize).apply {
-            marginStart = dotSize
-        })
-        header.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        Ui.iconButton(more, p)
+        // Title and dot share the free width, so a large system font shortens the title instead of
+        // pushing the search and menu buttons off the screen.
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(title)
+            addView(Ui.dot(context), LinearLayout.LayoutParams(dotSize, dotSize).apply {
+                marginStart = dotSize
+            })
+        }
+        header.addView(brand, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(searchIcon, LinearLayout.LayoutParams(iconSize, iconSize))
         header.addView(more, LinearLayout.LayoutParams(iconSize, iconSize))
 
         // Selection bar: ✕  3 selected  [actions...]
         selectionCount = Ui.text(this, 15f, p.text, bold = true).apply {
             setPadding(small, 0, small, 0)
+            maxLines = 1
         }
         selectionActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val close = Ui.text(this, 20f, p.text).apply {
@@ -137,6 +166,7 @@ class MainActivity : Activity() {
             contentDescription = getString(R.string.close_selection)
             setOnClickListener { exitSelection() }
         }
+        Ui.iconButton(close, p)
         selectionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -156,8 +186,9 @@ class MainActivity : Activity() {
             setTextColor(p.text)
             textSize = 15f
             typeface = Typeface.MONOSPACE
-            background = Ui.rounded(p.surface, p.border, Ui.dp(context, 14f).toFloat(), Ui.dp(context, 1f))
-            setPadding(pad * 3 / 4, small + 4, pad * 3 / 4, small + 4)
+            background = Ui.rounded(p.surface, p.border, Ui.dp(context, 16f).toFloat(), Ui.dp(context, 1f))
+            setPadding(Ui.dp(context, 16f), small + 4, Ui.dp(context, 16f), small + 4)
+            minHeight = Ui.touch(context)
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -183,7 +214,6 @@ class MainActivity : Activity() {
         recentRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         recentScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            setPadding(0, small, 0, 0)
             addView(recentRow)
         }
         searchArea = LinearLayout(this).apply {
@@ -195,30 +225,39 @@ class MainActivity : Activity() {
         }
 
         folderLabel = Ui.text(this, 12f, p.muted).apply {
-            setPadding(0, Ui.dp(context, 4f), 0, small)
+            setPadding(0, Ui.dp(context, 4f), 0, Ui.dp(context, 2f))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.MIDDLE
         }
 
         // Filter chips: All, Conflicts, notebooks, tags, Archive, Trash
         chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chipScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            setPadding(0, 0, 0, Ui.dp(context, 12f))
+            // With the 6dp the chips keep free below their outline, the notes start 8dp lower.
+            setPadding(0, 0, 0, Ui.dp(context, 2f))
             addView(chipRow)
         }
 
         grid = GridView(this).apply {
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            horizontalSpacing = Ui.dp(context, 10f)
-            verticalSpacing = Ui.dp(context, 10f)
+            horizontalSpacing = Ui.dp(context, 8f)
+            verticalSpacing = Ui.dp(context, 8f)
             selector = ColorDrawable(Color.TRANSPARENT)
             clipToPadding = false
             setPadding(0, 0, 0, Ui.dp(context, 96f))
             adapter = notesAdapter
             // A tap that lands while the list is being replaced can point past its end.
-            onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
+            onItemClickListener = AdapterView.OnItemClickListener { _, view, position, _ ->
                 val note = notesAdapter.items.getOrNull(position) ?: return@OnItemClickListener
-                if (selected.isNotEmpty()) toggleSelected(note) else open(note.id)
+                if (selected.isNotEmpty()) {
+                    view?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    toggleSelected(note)
+                } else {
+                    open(note.id)
+                }
             }
+            // The list itself buzzes once a long press is handled.
             onItemLongClickListener = AdapterView.OnItemLongClickListener { _, _, position, _ ->
                 notesAdapter.items.getOrNull(position)?.let { toggleSelected(it) }
                 true
@@ -228,6 +267,8 @@ class MainActivity : Activity() {
         emptyView = Ui.text(this, 14f, p.muted).apply {
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.3f)
+            // Sit a little above the middle, clear of the + button.
+            setPadding(Ui.dp(context, 16f), 0, Ui.dp(context, 16f), Ui.dp(context, 64f))
             visibility = View.GONE
         }
 
@@ -247,7 +288,13 @@ class MainActivity : Activity() {
             text = "+"
             gravity = Gravity.CENTER
             contentDescription = getString(R.string.new_note)
-            background = Ui.circle(p.text)
+            // The text size of the + must not grow with the system font: the circle has a fixed size.
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30f)
+            includeFontPadding = false
+            background = RippleDrawable(
+                android.content.res.ColorStateList.valueOf((p.bg and 0x00FFFFFF) or 0x40000000),
+                Ui.circle(p.text), null
+            )
             setOnClickListener { open(null) }
         }
 
@@ -353,11 +400,15 @@ class MainActivity : Activity() {
                     if (failed && !folderErrorShown) Toast.makeText(this, R.string.error_folder, Toast.LENGTH_LONG).show()
                     folderErrorShown = failed
                     folderFailed = failed
+                    // The 15-second refresh mostly finds nothing new: keep the chips as they are then,
+                    // so one being pressed or scrolled is not swapped under the finger.
+                    val changed = !loadedOnce || filter != chipsFilter ||
+                        notes != allNotes || trash != trashNotes || books != notebooks
                     loadedOnce = true
                     allNotes = notes
                     trashNotes = trash
                     notebooks = books
-                    buildChips()
+                    if (changed) buildChips()
                     applyFilter()
                     if (reloadAgain) {
                         reloadAgain = false
@@ -417,7 +468,9 @@ class MainActivity : Activity() {
         if (broken) emptyView.setOnClickListener { chooseFolder() } else emptyView.setOnClickListener(null)
         emptyView.isClickable = broken
         // Before the first listing nothing is known yet; do not flash "No notes yet".
-        emptyView.visibility = if (loadedOnce && notesAdapter.items.isEmpty()) View.VISIBLE else View.GONE
+        val showEmpty = loadedOnce && notesAdapter.items.isEmpty()
+        if (showEmpty && emptyView.visibility != View.VISIBLE) Ui.fadeIn(emptyView)
+        emptyView.visibility = if (showEmpty) View.VISIBLE else View.GONE
     }
 
     private fun buildChips() {
@@ -430,6 +483,7 @@ class MainActivity : Activity() {
         keys.addAll(notebooks.map { PREFIX_BOOK + it })
         keys.addAll(tags.map { PREFIX_TAG + it })
         if (filter !in keys) filter = FILTER_ALL
+        chipsFilter = filter
 
         chipRow.removeAllViews()
         addChip(getString(R.string.filter_all), FILTER_ALL, allNotes.count { !it.meta.archived })
@@ -448,15 +502,10 @@ class MainActivity : Activity() {
         val isOn = key == filter
         val chip = Ui.text(this, 13f, if (isOn) p.bg else p.text).apply {
             text = "$label  $count"
-            val h = Ui.dp(context, 14f)
-            val v = Ui.dp(context, 8f)
-            setPadding(h, v, h, v)
-            background = Ui.rounded(
-                if (isOn) p.text else Color.TRANSPARENT,
-                if (isOn) p.text else p.border,
-                Ui.dp(context, 20f).toFloat(),
-                Ui.dp(context, 1f)
-            )
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = Ui.dp(context, 240f)
+            isSelected = isOn
+            contentDescription = "$label, $count"
             setOnClickListener {
                 selected.clear()
                 filter = key
@@ -464,6 +513,12 @@ class MainActivity : Activity() {
                 applyFilter()
             }
         }
+        Ui.pill(
+            chip, p,
+            if (isOn) p.text else Color.TRANSPARENT,
+            if (isOn) p.text else p.border,
+            Ui.dp(this, 36f), Ui.dp(this, 16f)
+        )
         chipRow.addView(chip, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { marginEnd = Ui.dp(this@MainActivity, 8f) })
@@ -488,6 +543,8 @@ class MainActivity : Activity() {
 
     private fun updateSelectionBar() {
         val selecting = selected.isNotEmpty()
+        if (selecting && selectionBar.visibility != View.VISIBLE) Ui.fadeIn(selectionBar)
+        if (!selecting && header.visibility != View.VISIBLE) Ui.fadeIn(header)
         header.visibility = if (selecting) View.GONE else View.VISIBLE
         selectionBar.visibility = if (selecting) View.VISIBLE else View.GONE
         if (!selecting) return
@@ -515,11 +572,9 @@ class MainActivity : Activity() {
         val button = Ui.text(this, 12f, p.text, bold = true).apply {
             text = getString(label).removeSuffix("…").uppercase()
             letterSpacing = 0.08f
-            gravity = Gravity.CENTER
-            val h = Ui.dp(context, 10f)
-            setPadding(h, h, h, h)
             setOnClickListener { action() }
         }
+        Ui.pill(button, p, Color.TRANSPARENT, Color.TRANSPARENT, Ui.dp(this, 36f), Ui.dp(this, 12f))
         selectionActions.addView(button)
     }
 
@@ -707,6 +762,7 @@ class MainActivity : Activity() {
             hideKeyboard()
         } else {
             searchArea.visibility = View.VISIBLE
+            Ui.fadeIn(searchArea)
             updateRecent()
             searchBox.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -731,18 +787,18 @@ class MainActivity : Activity() {
         for (item in recent) {
             val chip = Ui.text(this, 12f, p.muted).apply {
                 text = "↺ $item"
-                val h = Ui.dp(context, 12f)
-                val v = Ui.dp(context, 6f)
-                setPadding(h, v, h, v)
-                background = Ui.rounded(Color.TRANSPARENT, p.border, Ui.dp(context, 16f).toFloat(), Ui.dp(context, 1f))
+                contentDescription = getString(R.string.search) + ": " + item
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = Ui.dp(context, 200f)
                 setOnClickListener {
                     searchBox.setText(item)
-                    searchBox.setSelection(item.length)
+                    searchBox.setSelection(searchBox.text.length)
                 }
             }
+            Ui.pill(chip, p, Color.TRANSPARENT, p.border, Ui.dp(this, 32f), Ui.dp(this, 12f))
             recentRow.addView(chip, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = Ui.dp(this@MainActivity, 6f) })
+            ).apply { marginEnd = Ui.dp(this@MainActivity, 8f) })
         }
     }
 
@@ -764,6 +820,8 @@ class MainActivity : Activity() {
     }
 
     private fun runThenReload(work: () -> Unit) {
+        // A dialog answered while the screen is closing must not reach the stopped worker.
+        if (io.isShutdown) return
         io.execute {
             try {
                 work()
@@ -1238,12 +1296,13 @@ class MainActivity : Activity() {
             val isSelected = note.id in selected
             val isLocked = note.meta.vault
 
-            card.background = Ui.rounded(
-                p.surface,
-                if (isSelected) Ui.RED else p.border,
-                Ui.dp(this@MainActivity, 16f).toFloat(),
-                Ui.dp(this@MainActivity, if (isSelected) 2f else 1f)
+            // Only the edge changes, so a press ripple that is still running is not cut short.
+            val shape = (card.background as RippleDrawable).getDrawable(0) as GradientDrawable
+            shape.setStroke(
+                Ui.dp(this@MainActivity, if (isSelected) 2f else 1f),
+                if (isSelected) Ui.RED else p.border
             )
+            card.isSelected = isSelected
 
             val titleRow = card.getChildAt(0) as LinearLayout
             val dot = titleRow.getChildAt(0)
@@ -1255,7 +1314,7 @@ class MainActivity : Activity() {
                 dot.visibility = View.GONE
             }
             val titleView = titleRow.getChildAt(1) as TextView
-            titleView.text = if (isLocked) "🔒 " + getString(R.string.locked_note) else note.title
+            titleView.text = if (isLocked) "🔒 " + getString(R.string.locked_note) else note.title.ifBlank { "…" }
             titleView.textSize = 16f * scale
 
             val preview = card.getChildAt(1) as TextView
@@ -1288,9 +1347,12 @@ class MainActivity : Activity() {
             val ctx = this@MainActivity
             val pad = Ui.dp(ctx, 16f)
             val dotSize = Ui.dp(ctx, 8f)
+            val radius = Ui.dp(ctx, 16f).toFloat()
             return LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(pad, pad, pad, pad)
+                minimumHeight = Ui.touch(ctx)
+                background = Ui.ripple(p, Ui.rounded(p.surface, p.border, radius, Ui.dp(ctx, 1f)), radius)
                 val row = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -1306,13 +1368,13 @@ class MainActivity : Activity() {
                 addView(Ui.text(ctx, 13f, p.muted).apply {
                     ellipsize = TextUtils.TruncateAt.END
                     setLineSpacing(0f, 1.2f)
-                    setPadding(0, Ui.dp(ctx, 6f), 0, 0)
+                    setPadding(0, Ui.dp(ctx, 8f), 0, 0)
                 })
                 addView(Ui.text(ctx, 11f, p.muted).apply {
                     letterSpacing = 0.04f
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, Ui.dp(ctx, 10f), 0, 0)
+                    setPadding(0, Ui.dp(ctx, 8f), 0, 0)
                 })
             }
         }
@@ -1340,6 +1402,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        /** Reminders were set again in this run of the app. */
+        @Volatile private var rescheduled = false
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val REQ_FOLDER = 42
         private const val REQ_IMPORT = 43

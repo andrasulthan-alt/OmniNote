@@ -24,11 +24,14 @@ object BookLibrary {
     private const val PREFS = "books"
     private const val KEY_LIST = "library"
     private const val KEY_THEME = "reading_theme"
+    private const val KEY_VOLUME = "volume_keys"
+    private const val KEY_BRIGHTNESS = "reading_brightness"
     private const val MAX_UNLISTED = 40
 
     const val THEME_PAPER = 0
     const val THEME_WHITE = 1
     const val THEME_NIGHT = 2
+    const val THEME_DUSK = 3
 
     class Book(
         val key: String,
@@ -43,10 +46,23 @@ object BookLibrary {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun theme(ctx: Context): Int = prefs(ctx).getInt(KEY_THEME, THEME_PAPER).coerceIn(0, 2)
+    fun theme(ctx: Context): Int = prefs(ctx).getInt(KEY_THEME, THEME_PAPER).coerceIn(0, THEME_DUSK)
 
     fun setTheme(ctx: Context, theme: Int) {
-        prefs(ctx).edit().putInt(KEY_THEME, theme.coerceIn(0, 2)).apply()
+        prefs(ctx).edit().putInt(KEY_THEME, theme.coerceIn(0, THEME_DUSK)).apply()
+    }
+
+    fun volumeKeys(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_VOLUME, true)
+
+    fun setVolumeKeys(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_VOLUME, on).apply()
+    }
+
+    /** Screen brightness while reading, 0.01 to 1, or below 0 to follow the system. */
+    fun brightness(ctx: Context): Float = prefs(ctx).getFloat(KEY_BRIGHTNESS, -1f)
+
+    fun setBrightness(ctx: Context, value: Float) {
+        prefs(ctx).edit().putFloat(KEY_BRIGHTNESS, if (value < 0f) -1f else value.coerceIn(0.01f, 1f)).apply()
     }
 
     fun all(ctx: Context): MutableList<Book> {

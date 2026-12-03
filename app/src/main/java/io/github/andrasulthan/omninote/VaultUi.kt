@@ -30,6 +30,13 @@ object VaultUi {
             setSingleLine(true)
         }
 
+    /** Dialogs of dark mode are grey (#424242), not black: keep their text readable on it. */
+    private fun dialogMuted(activity: Activity, p: Ui.Palette): Int =
+        if (Ui.isNight(activity)) 0xFFB8B8B8.toInt() else p.muted
+
+    private fun dialogText(activity: Activity): Int =
+        if (Ui.isNight(activity)) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+
     private fun box(activity: Activity): LinearLayout =
         LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -39,8 +46,13 @@ object VaultUi {
 
     fun setUp(activity: Activity, store: NoteStore, onCancel: () -> Unit = {}, onDone: () -> Unit) {
         val p = Ui.palette(activity)
-        val warning = Ui.text(activity, 13f, Ui.RED).apply {
-            text = activity.getString(R.string.vault_warning)
+        // Red text is hard to read on the grey dialog of dark mode: the words keep the text colour
+        // and a red dot carries the warning.
+        val warningText = android.text.SpannableString("●  " + activity.getString(R.string.vault_warning)).apply {
+            setSpan(android.text.style.ForegroundColorSpan(Ui.RED), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val warning = Ui.text(activity, 13f, dialogText(activity)).apply {
+            text = warningText
             setLineSpacing(0f, 1.2f)
             setPadding(0, 0, 0, Ui.dp(activity, 12f))
         }
@@ -115,7 +127,8 @@ object VaultUi {
         val config = Vault.config(store)
         val field = passwordField(activity, R.string.vault_password)
         val content = box(activity)
-        val message = Ui.text(activity, 13f, p.muted).apply {
+        val muted = dialogMuted(activity, p)
+        val message = Ui.text(activity, 13f, muted).apply {
             text = activity.getString(R.string.locked_open_hint)
             setPadding(0, 0, 0, Ui.dp(activity, 8f))
         }
@@ -123,7 +136,7 @@ object VaultUi {
         if (config != null && config.hint.isNotBlank()) {
             content.addView(TextView(activity).apply {
                 text = activity.getString(R.string.vault_hint_label, config.hint)
-                setTextColor(p.muted)
+                setTextColor(muted)
                 textSize = 12f
                 setPadding(0, 0, 0, Ui.dp(activity, 8f))
             })

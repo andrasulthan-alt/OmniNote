@@ -112,6 +112,8 @@ object Markdown {
             "|(https?://[^\\s)]*[^\\s).,;:!?'\"])" +
             "|!\\[\\[([^\\]]+)]]"
     )
+    /** Obsidian picture embeds like ![[photo.jpg]], shown as a picture sign in previews. */
+    private val EMBED_IMAGE = Regex("!\\[\\[[^\\]|]+\\.(?:png|jpe?g|gif|webp|bmp)\\s*(?:\\|[^\\]]*)?]]", RegexOption.IGNORE_CASE)
     private val IMAGE_FILE = Regex("\\.(png|jpe?g|gif|webp|bmp)$", RegexOption.IGNORE_CASE)
     private val HEAD_SIZES = floatArrayOf(1.6f, 1.4f, 1.25f, 1.15f, 1.05f, 1.0f)
 
@@ -457,6 +459,7 @@ object Markdown {
 
     fun plain(text: String): String = text
         .replace(IMAGE, "🖼")
+        .replace(EMBED_IMAGE, "🖼")
         .replace(WIKI) { wikiLabel(it.groupValues[1]) }
         .replace(Regex("[-*+] \\[ ] "), "☐ ")
         .replace(Regex("[-*+] \\[[xX]] "), "☑ ")

@@ -50,6 +50,8 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
     private lateinit var bottomBar: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var pageLabel: TextView
+    private lateinit var leftLabel: TextView
+    private lateinit var backChip: TextView
     private lateinit var seek: SeekBar
     private lateinit var ribbonButton: RibbonButton
     private lateinit var loadingView: TextView
@@ -72,6 +74,12 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
     private var seekTracking = false
     private var errorShown = false
     private var pageErrorShown = false
+    private var volumeKeys = true
+
+    // Pages left by a jump (slider, go to page, bookmark), newest last, so a mistaken jump can be undone.
+    private val history = IntArray(3)
+    private var historyCount = 0
+    private val saveTask = Runnable { saveProgress() }
 
     private val requested = HashSet<Int>()
     private val failedPages = HashSet<Int>()
@@ -88,6 +96,7 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         super.onCreate(savedInstanceState)
         p = Ui.palette(this)
         readingTheme = BookLibrary.theme(this)
+        volumeKeys = BookLibrary.volumeKeys(this)
         if (!resolveSource()) {
             Toast.makeText(this, R.string.book_error_damaged, Toast.LENGTH_LONG).show()
             finish()
@@ -101,12 +110,24 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         }
         if (bookTitle.isBlank()) bookTitle = getString(R.string.book_untitled)
         val restored = savedInstanceState?.getInt(KEY_PAGE, -1) ?: -1
-        currentPage = if (restored >= 0) restored else (entry?.page ?: 0)
+        val asked = intent.getIntExtra(EXTRA_PAGE, -1)
+        // Only this once: coming back to the screen later keeps the page reached.
+        intent.removeExtra(EXTRA_PAGE)
+        currentPage = when {
+            restored >= 0 -> restored
+            asked >= 0 -> asked
+            else -> entry?.page ?: 0
+        }
         barsShown = savedInstanceState?.getBoolean(KEY_BARS, true) ?: true
+        savedInstanceState?.getIntArray(KEY_HISTORY)?.let { kept ->
+            historyCount = kept.size.coerceAtMost(history.size)
+            System.arraycopy(kept, kept.size - historyCount, history, 0, historyCount)
+        }
 
         cache = PageCache(memoryBudget())
         buildUi()
         setUpWindow()
+        applyBrightness()
         applyTheme()
         showBars(barsShown, false)
 
@@ -206,12 +227,29 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         topBar.addView(more, LinearLayout.LayoutParams(icon, icon))
         root.addView(topBar, FrameLayout.LayoutParams(match, wrap, Gravity.TOP))
 
-        // Bottom bar: 12 / 340  ───●────
+        // Bottom bar: [← PAGE 12]
+        //             12 / 340  ───●────  328 left
         bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = ColorDrawable(barColor)
             isClickable = true
+        }
+        val pageRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        backChip = Ui.text(this, 12f, p.text, bold = true).apply {
+            setAllCaps(true)
+            letterSpacing = 0.06f
+            background = Ui.rounded(Color.TRANSPARENT, p.text, Ui.dp(context, 16f).toFloat(), Ui.dp(context, 1f))
+            setPadding(Ui.dp(context, 12f), Ui.dp(context, 7f), Ui.dp(context, 12f), Ui.dp(context, 7f))
+            visibility = View.GONE
+            setOnClickListener { jumpBack() }
+        }
+        leftLabel = Ui.text(this, 12f, p.muted).apply {
+            maxLines = 1
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            setPadding(Ui.dp(context, 8f), 0, Ui.dp(context, 4f), 0)
         }
         pageLabel = Ui.text(this, 13f, p.text, bold = true).apply {
             minWidth = Ui.dp(context, 64f)
@@ -226,7 +264,10 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                if (fromUser && pageCount > 0) pageLabel.text = getString(R.string.book_page, value + 1, pageCount)
+                if (fromUser && pageCount > 0) {
+                    pageLabel.text = getString(R.string.book_page, value + 1, pageCount)
+                    leftLabel.text = leftText(pageCount - 1 - value)
+                }
             }
 
             override fun onStartTrackingTouch(bar: SeekBar) {
@@ -235,12 +276,18 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
 
             override fun onStopTrackingTouch(bar: SeekBar) {
                 seekTracking = false
-                if (opened) curl.jumpTo(bar.progress)
+                if (opened) jumpFar(bar.progress)
                 updatePageUi()
             }
         })
-        bottomBar.addView(pageLabel, LinearLayout.LayoutParams(wrap, icon))
-        bottomBar.addView(seek, LinearLayout.LayoutParams(0, icon, 1f))
+        pageRow.addView(pageLabel, LinearLayout.LayoutParams(wrap, icon))
+        pageRow.addView(seek, LinearLayout.LayoutParams(0, icon, 1f))
+        pageRow.addView(leftLabel, LinearLayout.LayoutParams(wrap, icon))
+        bottomBar.addView(backChip, LinearLayout.LayoutParams(wrap, wrap).apply {
+            topMargin = small
+            bottomMargin = small
+        })
+        bottomBar.addView(pageRow, LinearLayout.LayoutParams(match, wrap))
         root.addView(bottomBar, FrameLayout.LayoutParams(match, wrap, Gravity.BOTTOM))
 
         topBar.setPadding(pad, small, pad, small)
@@ -389,10 +436,16 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
                 filter = null
             }
             BookLibrary.THEME_NIGHT -> {
-                // Light text on near-black: the page colours are inverted and dimmed.
+                // Light text on near-black.
                 desk = Color.BLACK
                 paper = 0xFF141414.toInt()
-                filter = inkOnPaper(0xFFD6D1C7.toInt(), paper)
+                filter = nightInk(0xFFD6D1C7.toInt(), paper)
+            }
+            BookLibrary.THEME_DUSK -> {
+                // Night light: amber text on warm dark paper, with little blue left for late reading.
+                desk = 0xFF0B0805.toInt()
+                paper = 0xFF1E1710.toInt()
+                filter = nightInk(0xFFDDBF8C.toInt(), paper)
             }
             else -> {
                 desk = 0xFF24211D.toInt()
@@ -426,11 +479,31 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         )
     }
 
+    /**
+     * Dark pages that keep their colours: lightness is turned round (white paper becomes dark, black
+     * text light) but every hue stays, so photos and diagrams look dim rather than like negatives.
+     * Inverting RGB also turns the hue by 180 degrees; a 180 degree hue rotation turns it back.
+     * Black then maps to ink and white to paper.
+     */
+    private fun nightInk(ink: Int, paper: Int): ColorFilter {
+        val m = FloatArray(20)
+        for (row in 0 until 3) {
+            val shift = 16 - 8 * row
+            val i = (ink shr shift and 0xFF).toFloat()
+            val scale = (i - (paper shr shift and 0xFF)) / 255f
+            for (col in 0 until 3) m[row * 5 + col] = -scale * HUE_180[row * 3 + col]
+            m[row * 5 + 4] = i
+        }
+        m[18] = 1f
+        return ColorMatrixColorFilter(m)
+    }
+
     private fun chooseTheme() {
         val names = arrayOf(
             getString(R.string.book_theme_paper),
             getString(R.string.book_theme_white),
-            getString(R.string.book_theme_night)
+            getString(R.string.book_theme_night),
+            getString(R.string.book_theme_dusk)
         )
         AlertDialog.Builder(this)
             .setTitle(R.string.book_menu_theme)
@@ -441,6 +514,53 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
                 dialog.dismiss()
             }
             .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun applyBrightness() {
+        val value = BookLibrary.brightness(this)
+        try {
+            val attrs = window.attributes
+            attrs.screenBrightness = if (value < 0f) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else value
+            window.attributes = attrs
+        } catch (e: Exception) {
+            // Keep the system brightness.
+        }
+    }
+
+    /** A brightness for reading only; the rest of the phone keeps its own. */
+    private fun chooseBrightness() {
+        val start = BookLibrary.brightness(this)
+        val slider = SeekBar(this).apply {
+            max = 100
+            progress = if (start < 0f) 50 else (start * 100f).toInt()
+            progressTintList = ColorStateList.valueOf(Ui.RED)
+            thumbTintList = ColorStateList.valueOf(p.text)
+            contentDescription = getString(R.string.book_menu_brightness)
+        }
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                BookLibrary.setBrightness(this@BookActivity, value.coerceAtLeast(1) / 100f)
+                applyBrightness()
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar) {}
+
+            override fun onStopTrackingTouch(bar: SeekBar) {}
+        })
+        val box = FrameLayout(this)
+        val pad = Ui.dp(this, 20f)
+        box.setPadding(pad, pad, pad, 0)
+        box.addView(slider)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.book_menu_brightness)
+            .setView(box)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.book_brightness_system) { _, _ ->
+                BookLibrary.setBrightness(this, -1f)
+                applyBrightness()
+            }
             .show()
     }
 
@@ -479,9 +599,38 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
 
     override fun onPageChanged(page: Int) {
         currentPage = page
+        // Reading back to where a jump started makes its "back" chip pointless.
+        curl.visibleRange(range)
+        while (historyCount > 0 && history[historyCount - 1] in range[0]..range[1]) historyCount--
         updatePageUi()
-        saveProgress()
+        // Saved a moment later, so a turn never waits on the library being written.
+        root.removeCallbacks(saveTask)
+        root.postDelayed(saveTask, SAVE_DELAY_MS)
     }
+
+    /** A jump that skips pages; where it started is kept so it can be undone. */
+    private fun jumpFar(page: Int) {
+        if (!opened) return
+        val from = currentPage
+        curl.jumpTo(page)
+        curl.visibleRange(range)
+        if (from in range[0]..range[1]) return
+        if (historyCount == history.size) {
+            System.arraycopy(history, 1, history, 0, history.size - 1)
+            historyCount--
+        }
+        history[historyCount++] = from
+        updatePageUi()
+    }
+
+    private fun jumpBack() {
+        if (!opened || historyCount == 0) return
+        curl.jumpTo(history[--historyCount])
+        updatePageUi()
+    }
+
+    private fun leftText(left: Int): String =
+        if (left <= 0) getString(R.string.book_last_page) else getString(R.string.book_left, left)
 
     override fun onCenterTap() {
         showBars(!barsShown, true)
@@ -584,6 +733,13 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         if (!seekTracking) {
             pageLabel.text = label
             seek.progress = currentPage
+            leftLabel.text = leftText(pageCount - 1 - range[1])
+        }
+        if (historyCount > 0) {
+            backChip.text = getString(R.string.book_back_to, history[historyCount - 1] + 1)
+            backChip.visibility = View.VISIBLE
+        } else {
+            backChip.visibility = View.GONE
         }
         curl.contentDescription = label
         val marked = isMarked(range[0]) || isMarked(range[1])
@@ -618,12 +774,19 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         menu.add(0, MENU_BOOKMARKS, 0, R.string.book_menu_bookmarks)
         menu.add(0, MENU_GOTO, 1, R.string.book_menu_goto)
         menu.add(0, MENU_THEME, 2, R.string.book_menu_theme)
-        menu.add(0, MENU_LIBRARY, 3, R.string.menu_books)
+        menu.add(0, MENU_BRIGHTNESS, 3, R.string.book_menu_brightness)
+        menu.add(0, MENU_VOLUME, 4, R.string.book_menu_volume).setCheckable(true).setChecked(volumeKeys)
+        menu.add(0, MENU_LIBRARY, 5, R.string.menu_books)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_BOOKMARKS -> showBookmarks()
                 MENU_GOTO -> askPage()
                 MENU_THEME -> chooseTheme()
+                MENU_BRIGHTNESS -> chooseBrightness()
+                MENU_VOLUME -> {
+                    volumeKeys = !volumeKeys
+                    BookLibrary.setVolumeKeys(this, volumeKeys)
+                }
                 MENU_LIBRARY -> {
                     startActivity(
                         Intent(this, BooksActivity::class.java)
@@ -647,7 +810,7 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         val labels = pages.map { getString(R.string.book_bookmark_item, it + 1) }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(R.string.book_menu_bookmarks)
-            .setItems(labels) { _, which -> pages.getOrNull(which)?.let { curl.jumpTo(it) } }
+            .setItems(labels) { _, which -> pages.getOrNull(which)?.let { jumpFar(it) } }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
@@ -672,14 +835,18 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.book_go) { _, _ ->
                 val n = input.text.toString().trim().toIntOrNull()
-                if (n != null && opened) curl.jumpTo((n - 1).coerceIn(0, total - 1))
+                if (n != null && opened) jumpFar((n - 1).coerceIn(0, total - 1))
             }
             .show()
     }
 
     // ---------- Keys ----------
 
+    private fun isVolume(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (isVolume(keyCode) && !volumeKeys) return super.onKeyDown(keyCode, event)
         val forward = when (keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> true
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_PAGE_UP -> false
@@ -692,7 +859,7 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (opened && (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP)) return true
+        if (opened && volumeKeys && isVolume(keyCode)) return true
         return super.onKeyUp(keyCode, event)
     }
 
@@ -723,17 +890,32 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
 
     override fun onPause() {
         super.onPause()
+        // Leaving mid-turn: the page lands (or falls back) now, not half-curled on return.
+        if (::curl.isInitialized) curl.settle()
+        if (::root.isInitialized) root.removeCallbacks(saveTask)
         saveProgress()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Short of memory, or out of sight: keep only the pages needed to carry on reading.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && ::cache.isInitialized) {
+            cache.shrink(wantedPages, wantedCount)
+            if (::curl.isInitialized) curl.setDetail(null)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(KEY_PAGE, currentPage)
         outState.putBoolean(KEY_BARS, barsShown)
+        outState.putIntArray(KEY_HISTORY, history.copyOf(historyCount))
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::root.isInitialized) root.removeCallbacks(saveTask)
         book?.close()
         book = null
         // The screen is gone, so nothing draws these bitmaps any more.
@@ -787,12 +969,26 @@ class BookActivity : Activity(), PageCurlView.Listener, PdfBook.Callbacks {
         const val EXTRA_TITLE = "book_title"
         const val EXTRA_FILE = "book_file"
         const val EXTRA_KEY = "book_key"
+
+        /** Page to open at (0-based) instead of the one last read. */
+        const val EXTRA_PAGE = "book_page"
+        private const val SAVE_DELAY_MS = 700L
         private const val KEY_PAGE = "page"
         private const val KEY_BARS = "bars"
+        private const val KEY_HISTORY = "history"
         private const val BAR_MS = 160L
         private const val MENU_BOOKMARKS = 1
         private const val MENU_GOTO = 2
         private const val MENU_THEME = 3
         private const val MENU_LIBRARY = 4
+        private const val MENU_BRIGHTNESS = 5
+        private const val MENU_VOLUME = 6
+
+        /** 180 degree hue rotation, rows of R, G, B (each row sums to 1). */
+        private val HUE_180 = floatArrayOf(
+            -0.574f, 1.430f, 0.144f,
+            0.426f, 0.430f, 0.144f,
+            0.426f, 1.430f, -0.856f
+        )
     }
 }

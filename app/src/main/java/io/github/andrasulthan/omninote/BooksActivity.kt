@@ -32,7 +32,7 @@ import android.widget.Toast
 class BooksActivity : Activity() {
 
     private lateinit var p: Ui.Palette
-    private lateinit var emptyView: TextView
+    private lateinit var emptyView: View
     private val booksAdapter = BooksAdapter()
     private val covers = HashMap<String, Bitmap>()
     private val coversTried = HashSet<String>()
@@ -89,18 +89,42 @@ class BooksActivity : Activity() {
                 booksAdapter.items.getOrNull(position)?.let { openBook(it) }
             }
             onItemLongClickListener = AdapterView.OnItemLongClickListener { _, _, position, _ ->
-                booksAdapter.items.getOrNull(position)?.let { confirmRemove(it) }
+                booksAdapter.items.getOrNull(position)?.let { bookMenu(it) }
                 true
             }
         }
 
-        emptyView = Ui.text(this, 14f, p.muted).apply {
+        // Empty shelf: a word of welcome and the one thing to do.
+        val side = Ui.dp(this, 12f)
+        val emptyTitle = Ui.text(this, 15f, p.text, bold = true).apply {
+            text = getString(R.string.books_empty_title)
+            setAllCaps(true)
+            letterSpacing = 0.1f
+            gravity = Gravity.CENTER
+        }
+        val emptyBody = Ui.text(this, 13f, p.muted).apply {
             text = getString(R.string.books_empty)
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.3f)
-            val side = Ui.dp(context, 12f)
+            setPadding(0, side, 0, side * 2)
+        }
+        val emptyButton = Ui.text(this, 13f, p.text, bold = true).apply {
+            text = getString(R.string.books_open)
+            setAllCaps(true)
+            letterSpacing = 0.08f
+            gravity = Gravity.CENTER
+            background = Ui.rounded(p.surface, p.text, Ui.dp(context, 22f).toFloat(), Ui.dp(context, 1f))
+            setPadding(side * 2, side, side * 2, side)
+            setOnClickListener { pickPdf() }
+        }
+        emptyView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             setPadding(side, 0, side, Ui.dp(context, 60f))
             visibility = View.GONE
+            addView(emptyTitle)
+            addView(emptyBody)
+            addView(emptyButton)
         }
 
         val body = FrameLayout(this)
@@ -220,13 +244,23 @@ class BooksActivity : Activity() {
         startActivity(Intent(this, BookActivity::class.java).setData(uri))
     }
 
-    private fun openBook(book: BookLibrary.Book) {
+    private fun openBook(book: BookLibrary.Book, fromStart: Boolean = false) {
         val uri = book.uri ?: return
-        startActivity(
-            Intent(this, BookActivity::class.java)
-                .setData(Uri.parse(uri))
-                .putExtra(BookActivity.EXTRA_TITLE, book.title)
-        )
+        val open = Intent(this, BookActivity::class.java)
+            .setData(Uri.parse(uri))
+            .putExtra(BookActivity.EXTRA_TITLE, book.title)
+        if (fromStart) open.putExtra(BookActivity.EXTRA_PAGE, 0)
+        startActivity(open)
+    }
+
+    private fun bookMenu(book: BookLibrary.Book) {
+        val actions = arrayOf(getString(R.string.books_open_start), getString(R.string.books_remove_shelf))
+        AlertDialog.Builder(this)
+            .setTitle(book.title)
+            .setItems(actions) { _, which ->
+                if (which == 0) openBook(book, true) else confirmRemove(book)
+            }
+            .show()
     }
 
     private fun confirmRemove(book: BookLibrary.Book) {
@@ -259,12 +293,17 @@ class BooksActivity : Activity() {
             val cover = row.getChildAt(0) as ImageView
             cover.setImageBitmap(covers[book.key])
             val column = row.getChildAt(1) as LinearLayout
-            (column.getChildAt(0) as TextView).text = book.title
-            val meta = column.getChildAt(1) as TextView
-            val progress = if (book.pages > 0) {
-                getString(R.string.books_progress, (book.page + 1).coerceAtMost(book.pages), book.pages)
-            } else {
-                getString(R.string.books_new)
+            // The book read last leads the shelf, marked so it is quick to pick up again.
+            val started = book.pages > 0 && book.opened > 0L
+            val finished = book.pages > 0 && book.page + 1 >= book.pages
+            column.getChildAt(0).visibility = if (position == 0 && started && !finished) View.VISIBLE else View.GONE
+            (column.getChildAt(1) as TextView).text = book.title
+            val meta = column.getChildAt(2) as TextView
+            val progress = when {
+                book.pages <= 0 -> getString(R.string.books_new)
+                finished -> getString(R.string.books_finished)
+                else -> getString(R.string.books_progress, book.page + 1, book.pages) + " · " +
+                    getString(R.string.books_percent, (book.page + 1) * 100 / book.pages)
             }
             meta.text = if (book.opened > 0L) {
                 progress + " · " + DateUtils.getRelativeTimeSpanString(
@@ -273,7 +312,7 @@ class BooksActivity : Activity() {
             } else {
                 progress
             }
-            val line = column.getChildAt(2) as ProgressLine
+            val line = column.getChildAt(3) as ProgressLine
             line.fraction = if (book.pages > 0) (book.page + 1f) / book.pages else 0f
             return row
         }
@@ -285,14 +324,26 @@ class BooksActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, v, 0, v)
+                // The cover sits on the shelf like paper: square corners and a soft shadow.
                 addView(ImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    background = Ui.rounded(p.surface, p.border, Ui.dp(ctx, 3f).toFloat(), Ui.dp(ctx, 1f))
+                    background = Ui.rounded(p.surface, p.border, Ui.dp(ctx, 2f).toFloat(), Ui.dp(ctx, 1f))
+                    clipToOutline = true
+                    elevation = Ui.dp(ctx, 3f).toFloat()
                     val inner = Ui.dp(ctx, 1f)
                     setPadding(inner, inner, inner, inner)
-                }, LinearLayout.LayoutParams(Ui.dp(ctx, 46f), Ui.dp(ctx, 64f)))
+                }, LinearLayout.LayoutParams(Ui.dp(ctx, 46f), Ui.dp(ctx, 64f)).apply {
+                    marginStart = Ui.dp(ctx, 2f)
+                })
                 addView(LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
+                    addView(Ui.text(ctx, 10f, Ui.RED, bold = true).apply {
+                        text = ctx.getString(R.string.books_continue)
+                        setAllCaps(true)
+                        letterSpacing = 0.1f
+                        setPadding(0, 0, 0, Ui.dp(ctx, 3f))
+                        visibility = View.GONE
+                    })
                     addView(Ui.text(ctx, 15f, p.text, bold = true).apply {
                         maxLines = 2
                         ellipsize = TextUtils.TruncateAt.END

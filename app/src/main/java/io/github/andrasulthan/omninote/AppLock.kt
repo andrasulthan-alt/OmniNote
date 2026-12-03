@@ -159,7 +159,13 @@ class LockActivity : Activity() {
             val h = Ui.dp(context, 28f)
             val v = Ui.dp(context, 14f)
             setPadding(h, v, h, v)
-            background = Ui.rounded(p.text, p.text, Ui.dp(context, 28f).toFloat())
+            minHeight = Ui.touch(context)
+            val radius = Ui.dp(context, 28f).toFloat()
+            // A veil of the page colour shows the press on the solid button.
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf((p.bg and 0x00FFFFFF) or 0x40000000),
+                Ui.rounded(p.text, p.text, radius), null
+            )
             setOnClickListener { prompt() }
         }
         root.addView(row)

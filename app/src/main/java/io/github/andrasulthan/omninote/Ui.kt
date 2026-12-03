@@ -1,9 +1,14 @@
 package io.github.andrasulthan.omninote
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.View
@@ -79,6 +84,57 @@ object Ui {
 
     fun dot(ctx: Context): View =
         View(ctx).apply { background = circle(RED) }
+
+    /** Smallest comfortable touch target (Android accessibility guideline). */
+    fun touch(ctx: Context): Int = dp(ctx, 48f)
+
+    /** Press colour: a light veil of the text colour, readable on both themes. */
+    fun pressColor(p: Palette): Int = (p.text and 0x00FFFFFF) or 0x24000000
+
+    /** Ripple bounded by a rounded shape, drawn over [content] (which may be null). */
+    fun ripple(p: Palette, content: Drawable?, radiusPx: Float): RippleDrawable =
+        RippleDrawable(ColorStateList.valueOf(pressColor(p)), content, rounded(0xFFFFFFFF.toInt(), 0, radiusPx))
+
+    /** Round ripple for icon-only buttons; it stays inside the button's square. */
+    fun iconButton(view: View, p: Palette) {
+        view.background = RippleDrawable(ColorStateList.valueOf(pressColor(p)), null, circle(0xFFFFFFFF.toInt()))
+        view.minimumWidth = touch(view.context)
+        view.minimumHeight = touch(view.context)
+        view.isClickable = true
+        view.isFocusable = true
+    }
+
+    /**
+     * A pill that looks [visiblePx] high but answers taps on a full 48dp row: the drawn shape is
+     * inset top and bottom inside the taller view.
+     */
+    fun pill(view: TextView, p: Palette, fill: Int, stroke: Int, visiblePx: Int, padH: Int) {
+        val ctx = view.context
+        val min = touch(ctx)
+        val inset = ((min - visiblePx) / 2).coerceAtLeast(0)
+        val shape = rounded(fill, stroke, visiblePx / 2f, dp(ctx, 1f))
+        view.background = InsetDrawable(ripple(p, shape, visiblePx / 2f), 0, inset, 0, inset)
+        view.minHeight = min
+        view.gravity = android.view.Gravity.CENTER
+        view.maxLines = 1
+        // Extra vertical room keeps large system fonts inside the drawn pill.
+        val v = inset + dp(ctx, 4f)
+        view.setPadding(padH, v, padH, v)
+    }
+
+    /** False when the phone's "Remove animations" (or animator scale 0) is on. */
+    fun animationsOn(): Boolean = ValueAnimator.areAnimatorsEnabled()
+
+    /** Shows a view with a short fade; appears at once when animations are off. */
+    fun fadeIn(view: View, durationMs: Long = 160L) {
+        view.animate().cancel()
+        if (!animationsOn()) {
+            view.alpha = 1f
+            return
+        }
+        view.alpha = 0f
+        view.animate().alpha(1f).setDuration(durationMs).start()
+    }
 
     /** Keeps content clear of the status bar, navigation bar and keyboard. */
     @Suppress("DEPRECATION")

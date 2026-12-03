@@ -49,6 +49,9 @@ class EditorActivity : Activity() {
 
     private class Snap(val text: String, val cursor: Int)
 
+    /** Undo history and text carried over a rotation (too big for the saved state bundle). */
+    private class Retained(val undo: List<Snap>, val redo: List<Snap>, val title: String, val body: String)
+
     private lateinit var store: NoteStore
     private lateinit var p: Ui.Palette
     private lateinit var titleView: EditText
@@ -78,6 +81,8 @@ class EditorActivity : Activity() {
     private var typingBurst = false
     private val uiHandler = Handler(Looper.getMainLooper())
     private val endBurst = Runnable { typingBurst = false }
+    /** What the previous screen kept (rotation, dark mode), used once the note is shown again. */
+    private var retained: Retained? = null
 
     // Images shown inside the editor, loaded once per path.
     private val imageCache = HashMap<String, Drawable?>()
@@ -111,6 +116,7 @@ class EditorActivity : Activity() {
         editingDrawing = savedInstanceState?.getBoolean(KEY_EDITING_DRAWING) ?: false
         restoreReading = savedInstanceState?.getBoolean(KEY_READING) ?: false
         restoreCursor = savedInstanceState?.getInt(KEY_CURSOR, -1) ?: -1
+        retained = lastNonConfigurationInstance as? Retained
         // Other apps can start this screen; only open files that are really notes of this app.
         val asked = noteId
         if (asked != null && !store.owns(asked)) {
@@ -372,6 +378,12 @@ class EditorActivity : Activity() {
                 }
                 else -> titleView.requestFocus()
             }
+            // A new note that could not be saved yet keeps its text over a rotation.
+            val kept = retained
+            if (kept != null && (kept.title.isNotBlank() || kept.body.isNotBlank())) {
+                titleView.setText(kept.title)
+                bodyView.setText(kept.body)
+            }
             restoring = false
             clearUndo()
             updateCount()
@@ -510,8 +522,26 @@ class EditorActivity : Activity() {
         }
     }
 
-    /** Puts back read mode and the cursor after the screen was rebuilt (rotation, dark mode). */
+    override fun onRetainNonConfigurationInstance(): Any? {
+        if (!::bodyView.isInitialized || loadingNote || (locked && !revealed)) return null
+        return Retained(ArrayList(undoStack), ArrayList(redoStack), titleView.text.toString(), bodyView.text.toString())
+    }
+
+    /** Puts back the undo history of the previous screen when it belongs to the same text. */
+    private fun restoreUndo() {
+        val kept = retained ?: return
+        retained = null
+        if (kept.body != bodyView.text.toString()) return
+        undoStack.clear()
+        undoStack.addAll(kept.undo)
+        redoStack.clear()
+        redoStack.addAll(kept.redo)
+        updateUndoButtons()
+    }
+
+    /** Puts back read mode, the cursor and undo after the screen was rebuilt (rotation, dark mode). */
     private fun applyRestoredState() {
+        restoreUndo()
         val cursor = restoreCursor
         restoreCursor = -1
         if (cursor >= 0) {
@@ -529,15 +559,18 @@ class EditorActivity : Activity() {
     /** Shows each image link as the picture itself; the Markdown stays in the file. */
     private fun showInlineImages(s: Editable) {
         for (span in s.getSpans(0, s.length, ImageSpan::class.java)) s.removeSpan(span)
-        for (m in IMAGE_LINK.findAll(s)) {
-            val path = m.groupValues[1]
-            val picture = cachedImage(path) ?: continue
-            s.setSpan(
-                ImageSpan(picture, ImageSpan.ALIGN_BOTTOM),
-                m.range.first,
-                m.range.last + 1,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
+        // Markdown images ![](attachments/x.jpg) and Obsidian embeds ![[x.jpg]] alike.
+        for (pattern in arrayOf(IMAGE_LINK, IMAGE_EMBED)) {
+            for (m in pattern.findAll(s)) {
+                val path = m.groupValues[1].trim()
+                val picture = cachedImage(path) ?: continue
+                s.setSpan(
+                    ImageSpan(picture, ImageSpan.ALIGN_BOTTOM),
+                    m.range.first,
+                    m.range.last + 1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
         }
     }
 
@@ -826,6 +859,7 @@ class EditorActivity : Activity() {
         editingDrawing = path != null
         val intent = Intent(this, DrawActivity::class.java)
         if (path != null) intent.putExtra(DrawActivity.EXTRA_PATH, path)
+        intent.putExtra(DrawActivity.EXTRA_NOTE, noteId ?: "")
         startActivityForResult(intent, REQ_DRAW)
     }
 
@@ -2033,5 +2067,10 @@ class EditorActivity : Activity() {
         private val LIST_ITEM = Regex("^(\\s*)(?:([-*+]) \\[[ xX]] |([-*+]) |(\\d{1,9})([.)]) )")
         private val RULE_LINE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
         private val IMAGE_LINK = Regex("!\\[[^\\]]*\\]\\(([^)\\s]+)\\)")
+        /** Obsidian picture embeds, like ![[photo.jpg]] or ![[photo.jpg|300]]. */
+        private val IMAGE_EMBED = Regex(
+            "!\\[\\[([^\\]|\\n]+\\.(?:png|jpe?g|gif|webp|bmp))\\s*(?:\\|[^\\]\\n]*)?\\]\\]",
+            RegexOption.IGNORE_CASE
+        )
     }
 }

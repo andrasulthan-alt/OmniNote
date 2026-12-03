@@ -98,6 +98,22 @@ class PageCache(private val budget: Long) {
         images.put(image.index, image)
         bytes += image.bytes
         trim(wanted, wantedCount)
+        // Upload the page to the graphics memory now, in the background, so the first frame of the
+        // next turn does not stall on it.
+        if (!image.bitmap.isRecycled) image.bitmap.prepareToDraw()
+    }
+
+    /** Keeps only the pages the reader may need next; for when the phone runs short of memory. */
+    fun shrink(wanted: IntArray, wantedCount: Int) {
+        for (i in images.size() - 1 downTo 0) {
+            val img = images.valueAt(i)
+            var needed = false
+            for (j in 0 until wantedCount) if (wanted[j] == img.index) needed = true
+            if (needed) continue
+            images.removeAt(i)
+            bytes -= img.bytes
+            img.bitmap.recycle()
+        }
     }
 
     fun trim(wanted: IntArray, wantedCount: Int) {
@@ -246,19 +262,34 @@ class PdfBook(context: Context, private val callbacks: Callbacks) {
             fail(ERROR_DAMAGED)
             return@run
         }
-        var aspect = DEFAULT_ASPECT
-        try {
-            val page = opened.openPage(0)
-            try {
-                if (page.width > 0 && page.height > 0) aspect = page.width.toFloat() / page.height
-            } finally {
-                page.close()
-            }
-        } catch (e: Exception) {
-            // Keep the usual book shape.
-        }
-        aspect = aspect.coerceIn(0.3f, 3f)
+        val aspect = typicalAspect(opened, count).coerceIn(0.3f, 3f)
         main.post { if (!closed) callbacks.onOpened(count, aspect) }
+    }
+
+    /**
+     * The usual page shape, from a few pages spread over the book. A cover or a fold-out of another
+     * size then does not set the shape for every page; odd pages are fitted onto the sheet instead.
+     */
+    private fun typicalAspect(r: PdfRenderer, count: Int): Float {
+        val picks = intArrayOf(0, 1, 2, count / 3, count / 2, 2 * count / 3, count - 1)
+        val found = FloatArray(picks.size)
+        var n = 0
+        for ((i, index) in picks.withIndex()) {
+            if (index < 0 || index >= count || (i > 0 && picks.indexOf(index) < i)) continue
+            try {
+                val page = r.openPage(index)
+                try {
+                    if (page.width > 0 && page.height > 0) found[n++] = page.width.toFloat() / page.height
+                } finally {
+                    page.close()
+                }
+            } catch (e: Exception) {
+                // Skip a page that cannot be read.
+            }
+        }
+        if (n == 0) return DEFAULT_ASPECT
+        found.sort(0, n)
+        return found[n / 2]
     }
 
     private fun fail(error: Int) {

@@ -435,7 +435,10 @@ class NoteStore(private val ctx: Context) {
                     DocumentsContract.getTreeDocumentId(uri) == DocumentsContract.getTreeDocumentId(tree)
             }
         } else {
-            File(id).canonicalPath.startsWith(localDir.canonicalPath + File.separator)
+            // Notes on this phone only count while they are the notes location (not after a switch
+            // to a folder), and only Markdown files: never the vault check or other hidden settings.
+            tree == null && isMd(File(id).name) &&
+                File(id).canonicalPath.startsWith(localDir.canonicalPath + File.separator)
         }
     } catch (e: Exception) {
         false
