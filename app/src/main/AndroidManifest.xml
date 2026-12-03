@@ -48,6 +48,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Launcher shortcuts start here, in a task of their own, so open screens are kept. -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <activity
             android:name=".TasksActivity"
             android:exported="false" />
