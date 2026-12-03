@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Books: library and PDF reader -->
+    <string name="menu_books">Books</string>
+    <string name="books_open">Open PDF</string>
+    <string name="books_empty">No books yet.\n\nTap + to open a PDF. Books you read stay here, with your last page and bookmarks.\n\nYou can also open a PDF with OmniNote from your file manager.</string>
+    <string name="books_progress">p. %1$d / %2$d</string>
+    <string name="books_new">Not started</string>
+    <string name="books_remove_title">Remove from Books?</string>
+    <string name="books_remove_message">“%1$s” leaves the list. The PDF file itself is not deleted.</string>
+    <string name="books_remove">Remove</string>
+    <string name="books_no_picker">No app on this phone can pick a PDF.</string>
+    <string name="book_untitled">Book</string>
+    <string name="book_loading">Opening…</string>
+    <string name="book_error_access">OmniNote can no longer read this file. It may have been moved or deleted. Open it again with + in Books.</string>
+    <string name="book_error_password">This PDF is protected with a password. OmniNote cannot open protected PDFs.</string>
+    <string name="book_error_damaged">This PDF cannot be opened. The file may be damaged or not a PDF.</string>
+    <string name="book_error_page">A page could not be shown.</string>
+    <string name="book_page">%1$d / %2$d</string>
+    <string name="book_pages">%1$d–%2$d / %3$d</string>
+    <string name="book_bookmark_add">Bookmark this page</string>
+    <string name="book_bookmark_remove">Remove bookmark</string>
+    <string name="book_bookmark_added">Page %1$d bookmarked</string>
+    <string name="book_bookmark_removed">Bookmark removed</string>
+    <string name="book_bookmarks_empty">No bookmarks yet. Tap the ribbon at the top to mark a page.</string>
+    <string name="book_bookmark_item">Page %1$d</string>
+    <string name="book_menu_bookmarks">Bookmarks</string>
+    <string name="book_menu_goto">Go to page</string>
+    <string name="book_menu_theme">Reading theme</string>
+    <string name="book_theme_paper">Paper</string>
+    <string name="book_theme_white">White</string>
+    <string name="book_theme_night">Night</string>
+    <string name="book_goto_hint">Page (1–%1$d)</string>
+    <string name="book_go">Go</string>
+</resources>
