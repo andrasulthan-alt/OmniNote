@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Button on the bar that appears after notes were moved, archived or trashed -->
+    <string name="undo">Undo</string>
+    <plurals name="undo_trashed">
+        <item quantity="one">Note moved to the trash</item>
+        <item quantity="other">%1$d notes moved to the trash</item>
+    </plurals>
+    <plurals name="undo_archived">
+        <item quantity="one">Note archived</item>
+        <item quantity="other">%1$d notes archived</item>
+    </plurals>
+    <plurals name="undo_unarchived">
+        <item quantity="one">Note taken out of the archive</item>
+        <item quantity="other">%1$d notes taken out of the archive</item>
+    </plurals>
+    <plurals name="undo_moved">
+        <item quantity="one">Note moved</item>
+        <item quantity="other">%1$d notes moved</item>
+    </plurals>
+    <!-- %1$s is what the user searched for -->
+    <string name="empty_search">No notes contain “%1$s”.</string>
+    <string name="empty_trash_note">The trash is empty.</string>
+    <string name="empty_archive">No archived notes.\nArchive a note to keep it out of the list.</string>
+    <string name="empty_conflicts">No sync conflicts.</string>
+</resources>
