@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="undo">Urungkan</string>
+    <plurals name="undo_trashed">
+        <item quantity="other">%1$d catatan dipindahkan ke sampah</item>
+    </plurals>
+    <plurals name="undo_archived">
+        <item quantity="other">%1$d catatan diarsipkan</item>
+    </plurals>
+    <plurals name="undo_unarchived">
+        <item quantity="other">%1$d catatan dikeluarkan dari arsip</item>
+    </plurals>
+    <plurals name="undo_moved">
+        <item quantity="other">%1$d catatan dipindahkan</item>
+    </plurals>
+    <string name="empty_search">Tidak ada catatan yang berisi “%1$s”.</string>
+    <string name="empty_trash_note">Sampah kosong.</string>
+    <string name="empty_archive">Belum ada catatan yang diarsipkan.\nArsipkan catatan agar tidak muncul di daftar.</string>
+    <string name="empty_conflicts">Tidak ada konflik sinkronisasi.</string>
+</resources>
