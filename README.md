@@ -22,7 +22,9 @@ Your notes are plain Markdown files. You own them, any app can read them, and no
 
 ### Organising
 - Notebooks and sub-notebooks (plain folders), tags, seven colours, pin, archive and trash
-- Search with recent searches, grid or list view, four sort orders, adjustable preview lines and text size
+- Search by several words at once, ignoring case and accents; matching words are highlighted on the cards and in the opened note
+- Grid or list view, four sort orders, adjustable preview lines and text size, recent searches
+- Undo right after moving notes to the trash, archiving them or moving them to another notebook
 - Tasks screen that collects every checklist item from all notes
 - Books: read PDFs like a paper book, with curling page turns, two facing pages in landscape, paper, white and night themes, bookmarks and the last page remembered
 
