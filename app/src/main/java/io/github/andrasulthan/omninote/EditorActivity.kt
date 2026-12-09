@@ -100,6 +100,8 @@ class EditorActivity : Activity() {
     private var listNewline = -1
     /** Read mode and cursor of the previous screen (rotation), applied once the note is shown. */
     private var restoreReading = false
+    /** The words searched for on the home screen; the first one found is shown once when the note opens. */
+    private var findWords: String? = null
     private var restoreCursor = -1
     private val restyle = Runnable {
         if (::bodyView.isInitialized) {
@@ -115,6 +117,7 @@ class EditorActivity : Activity() {
         noteId = savedInstanceState?.getString(KEY_ID) ?: intent.getStringExtra(EXTRA_ID)
         editingDrawing = savedInstanceState?.getBoolean(KEY_EDITING_DRAWING) ?: false
         restoreReading = savedInstanceState?.getBoolean(KEY_READING) ?: false
+        if (savedInstanceState == null) findWords = intent.getStringExtra(EXTRA_FIND)?.trim()?.ifEmpty { null }
         restoreCursor = savedInstanceState?.getInt(KEY_CURSOR, -1) ?: -1
         retained = lastNonConfigurationInstance as? Retained
         // Other apps can start this screen; only open files that are really notes of this app.
@@ -552,6 +555,28 @@ class EditorActivity : Activity() {
             restoreReading = false
             showRead()
         }
+        showFoundWords()
+    }
+
+    /** Scrolls to the first search word in the body and marks it for a moment. */
+    private fun showFoundWords() {
+        val words = findWords ?: return
+        findWords = null
+        val text = bodyView.text ?: return
+        val plain = text.toString()
+        val folded = MainActivity.fold(plain)
+        if (folded.length != plain.length) return
+        val hits = words.split(Regex("\\s+"))
+            .map { MainActivity.fold(it) }
+            .filter { it.isNotEmpty() }
+            .mapNotNull { term -> folded.indexOf(term).takeIf { it >= 0 }?.let { it to term.length } }
+        val (at, length) = hits.minByOrNull { it.first } ?: return
+        val mark = android.text.style.BackgroundColorSpan((Ui.RED and 0x00FFFFFF) or 0x55000000)
+        text.setSpan(mark, at, at + length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        bodyView.post {
+            if (!isDestroyed && at <= bodyView.text.length) bodyView.bringPointIntoView(at)
+        }
+        uiHandler.postDelayed({ bodyView.text?.removeSpan(mark) }, FOUND_MARK_MS)
     }
 
     // ---------- Images inside the editor ----------
@@ -2028,6 +2053,8 @@ class EditorActivity : Activity() {
         const val EXTRA_ID = "note_id"
         const val EXTRA_TITLE = "note_title"
         const val EXTRA_FOLDER = "note_folder"
+        const val EXTRA_FIND = "note_find"
+        private const val FOUND_MARK_MS = 2_500L
         private const val KEY_ID = "note_id"
         private const val KEY_EDITING_DRAWING = "editing_drawing"
         private const val KEY_READING = "reading"

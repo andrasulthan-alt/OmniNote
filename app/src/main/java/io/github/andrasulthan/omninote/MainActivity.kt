@@ -20,6 +20,10 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.format.DateUtils
@@ -39,6 +43,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +67,12 @@ class MainActivity : Activity() {
     private lateinit var searchBox: EditText
     private lateinit var recentScroll: HorizontalScrollView
     private lateinit var recentRow: LinearLayout
+    private lateinit var undoBar: LinearLayout
+    private lateinit var undoText: TextView
+    private var undoAction: (() -> Unit)? = null
+    private val hideUndo = Runnable { dismissUndo() }
+    /** Search text of each loaded note, folded once (lower case, no accents). */
+    private val foldCache = java.util.IdentityHashMap<Note, String>()
     private val notesAdapter = NotesAdapter()
     private val io = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
@@ -298,7 +309,45 @@ class MainActivity : Activity() {
             setOnClickListener { open(null) }
         }
 
+        // "Moved to trash · UNDO", drawn in the inverted colours, beside the + button.
+        val inverted = Ui.Palette(p.text, p.text, p.text, p.bg, p.bg)
+        val barHeight = Ui.touch(this)
+        undoText = Ui.text(this, 13f, p.bg).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(Ui.dp(context, 16f), 0, small, 0)
+        }
+        val undoButton = Ui.text(this, 13f, p.bg, bold = true).apply {
+            text = getString(R.string.undo).uppercase()
+            letterSpacing = 0.08f
+            setOnClickListener {
+                val action = undoAction
+                dismissUndo()
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                action?.invoke()
+            }
+        }
+        Ui.pill(undoButton, inverted, Color.TRANSPARENT, Color.TRANSPARENT, Ui.dp(this, 36f), Ui.dp(this, 14f))
+        undoBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = barHeight
+            background = Ui.rounded(p.text, 0, barHeight / 2f)
+            elevation = Ui.dp(context, 4f).toFloat()
+            visibility = View.GONE
+            // Taps on the bar must not fall through to the note card below it.
+            isClickable = true
+            addView(undoText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(undoButton)
+        }
+
         frame.addView(column, FrameLayout.LayoutParams(MATCH, MATCH))
+        frame.addView(
+            undoBar,
+            FrameLayout.LayoutParams(MATCH, LinearLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+                setMargins(pad, 0, pad + fabSize + small, pad + (fabSize - barHeight) / 2)
+            }
+        )
         frame.addView(
             fab,
             FrameLayout.LayoutParams(fabSize, fabSize, Gravity.BOTTOM or Gravity.END).apply {
@@ -337,6 +386,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(refresher)
+        handler.removeCallbacks(hideUndo)
         io.shutdown()
     }
 
@@ -405,6 +455,7 @@ class MainActivity : Activity() {
                     val changed = !loadedOnce || filter != chipsFilter ||
                         notes != allNotes || trash != trashNotes || books != notebooks
                     loadedOnce = true
+                    if (notes !== allNotes || trash !== trashNotes) foldCache.clear()
                     allNotes = notes
                     trashNotes = trash
                     notebooks = books
@@ -440,15 +491,57 @@ class MainActivity : Activity() {
             }
             else -> allNotes.filter { !it.meta.archived }
         }
-        val q = query.trim()
-        if (q.isEmpty()) return base
+        val terms = searchTerms()
+        if (terms.isEmpty()) return base
+        // Every word must appear somewhere in the note, in any order; case and accents are ignored.
         return base.filter { note ->
-            !note.meta.vault && (
-                note.title.contains(q, ignoreCase = true) ||
-                    note.body.contains(q, ignoreCase = true) ||
-                    note.meta.tags.any { it.contains(q, ignoreCase = true) }
-                )
+            if (note.meta.vault) return@filter false
+            val text = folded(note)
+            terms.all { text.contains(it) }
         }
+    }
+
+    private fun searchTerms(): List<String> =
+        fold(query).split(SPACES).filter { it.isNotEmpty() }.distinct()
+
+    private fun folded(note: Note): String =
+        foldCache.getOrPut(note) {
+            fold(note.title + "\n" + note.body + "\n" + note.meta.tags.joinToString(" "))
+        }
+
+    /**
+     * Marks the search words in [text]. When [around] is set and the first word is found after the
+     * start, the text is cut to a short piece around it, so the card shows why the note matched.
+     */
+    private fun highlight(text: String, around: Boolean): CharSequence {
+        val terms = searchTerms()
+        if (terms.isEmpty()) return text
+        val plain = fold(text)
+        // Folding keeps one character per character for nearly all text; otherwise skip the marks.
+        if (plain.length != text.length) return text
+        var shown = text
+        if (around) {
+            val first = terms.map { plain.indexOf(it) }.filter { it >= 0 }.minOrNull()
+            if (first != null && first > SNIPPET_LEAD) {
+                var start = first - SNIPPET_LEAD
+                val space = text.lastIndexOf(' ', first - 1)
+                if (space in start until first) start = space + 1
+                shown = "…" + text.substring(start)
+            }
+            // A card shows a few lines at most; marking the rest of a long note is wasted work.
+            if (shown.length > SNIPPET_MAX) shown = shown.substring(0, SNIPPET_MAX)
+        }
+        val span = SpannableString(shown)
+        val folded = fold(shown)
+        for (term in terms) {
+            var at = folded.indexOf(term)
+            while (at >= 0) {
+                span.setSpan(ForegroundColorSpan(Ui.RED), at, at + term.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                span.setSpan(StyleSpan(Typeface.BOLD), at, at + term.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                at = folded.indexOf(term, at + term.length)
+            }
+        }
+        return span
     }
 
     private fun applyFilter() {
@@ -463,6 +556,10 @@ class MainActivity : Activity() {
         emptyView.text = when {
             broken -> getString(R.string.error_folder) + "\n" + getString(R.string.fix_folder_retry)
             nothingAtAll -> getString(R.string.empty)
+            query.isNotBlank() -> getString(R.string.empty_search, query.trim())
+            filter == FILTER_TRASH -> getString(R.string.empty_trash_note)
+            filter == FILTER_ARCHIVE -> getString(R.string.empty_archive)
+            filter == FILTER_CONFLICTS -> getString(R.string.empty_conflicts)
             else -> getString(R.string.empty_filtered)
         }
         if (broken) emptyView.setOnClickListener { chooseFolder() } else emptyView.setOnClickListener(null)
@@ -593,7 +690,7 @@ class MainActivity : Activity() {
     }
 
     /** Runs one change per note; a note that fails does not stop the others. */
-    private inline fun List<Note>.each(op: (Note) -> Unit) {
+    private inline fun <T> List<T>.each(op: (T) -> Unit) {
         var failed: Exception? = null
         for (n in this) {
             try {
@@ -637,7 +734,18 @@ class MainActivity : Activity() {
     private fun archiveSelected() {
         val archive = selectedNotes().filter { !it.meta.vault }.any { !it.meta.archived }
         finishBulk { notes ->
-            notes.filter { !it.meta.vault }.each { n -> store.updateMeta(n.id) { it.copy(archived = archive) } }
+            val done = ArrayList<String>()
+            try {
+                notes.filter { !it.meta.vault && it.meta.archived != archive }.each { n ->
+                    store.updateMeta(n.id) { it.copy(archived = archive) }
+                    done.add(n.id)
+                }
+            } finally {
+                val words = if (archive) R.plurals.undo_archived else R.plurals.undo_unarchived
+                offerUndo(words, done.size) {
+                    runThenReload { done.each { id -> store.updateMeta(id) { it.copy(archived = !archive) } } }
+                }
+            }
         }
     }
 
@@ -673,17 +781,67 @@ class MainActivity : Activity() {
             .setTitle(R.string.move)
             .setItems(labels.toTypedArray()) { _, which ->
                 when (which) {
-                    0 -> finishBulk { notes -> notes.each { n -> relocate(n) { store.move(n.id, "") } } }
-                    labels.size - 1 -> askNotebookName { path ->
-                        finishBulk { notes -> notes.each { n -> relocate(n) { store.move(n.id, path) } } }
-                    }
-                    else -> {
-                        val target = books[which - 1]
-                        finishBulk { notes -> notes.each { n -> relocate(n) { store.move(n.id, target) } } }
-                    }
+                    0 -> moveAll("")
+                    labels.size - 1 -> askNotebookName { path -> moveAll(path) }
+                    else -> moveAll(books[which - 1])
                 }
             }
             .show()
+    }
+
+    /** Moves the selected notes to [target] and offers to put them back where they were. */
+    private fun moveAll(target: String) {
+        finishBulk { notes ->
+            val moved = ArrayList<Pair<Note, String>>()
+            try {
+                notes.each { n ->
+                    var newId = n.id
+                    relocate(n) { store.move(n.id, target).also { newId = it } }
+                    if (newId != n.id) moved.add(n to newId)
+                }
+            } finally {
+                offerUndo(R.plurals.undo_moved, moved.size) {
+                    runThenReload {
+                        moved.each { (old, newId) -> relocate(old.copy(id = newId)) { store.move(newId, old.folder) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private class Trashed(val note: Note, val trashId: String, val pinned: Boolean)
+
+    /** Shows "N notes moved to trash · UNDO" once a change is done; [undo] runs if it is tapped. */
+    private fun offerUndo(words: Int, count: Int, undo: () -> Unit) {
+        if (count <= 0) return
+        val message = resources.getQuantityString(words, count, count)
+        runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            undoText.text = message
+            undoAction = undo
+            if (undoBar.visibility != View.VISIBLE) Ui.fadeIn(undoBar)
+            undoBar.visibility = View.VISIBLE
+            undoBar.announceForAccessibility(message)
+            handler.removeCallbacks(hideUndo)
+            // People using TalkBack or a longer "Time to take action" setting get more time.
+            val wait = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val am = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+                am?.getRecommendedTimeoutMillis(
+                    UNDO_MS.toInt(),
+                    android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT or
+                        android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS
+                )?.toLong() ?: UNDO_MS
+            } else {
+                UNDO_MS
+            }
+            handler.postDelayed(hideUndo, wait)
+        }
+    }
+
+    private fun dismissUndo() {
+        handler.removeCallbacks(hideUndo)
+        undoAction = null
+        undoBar.visibility = View.GONE
     }
 
     /** Joins the selected notes into one new note; the originals go to the trash. */
@@ -722,20 +880,34 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** Moves the selected notes to the trash at once; the bar that follows can bring them back. */
     private fun deleteSelected() {
-        val count = selected.size
-        AlertDialog.Builder(this)
-            .setMessage(getString(R.string.delete_selected_confirm, count))
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.delete) { _, _ ->
-                finishBulk { notes ->
-                    notes.each {
-                        forget(it)
-                        store.delete(it.id)
-                    }
+        finishBulk { notes ->
+            val trashed = ArrayList<Trashed>()
+            try {
+                notes.each { n ->
+                    val pinned = Reminders.isPinned(this, n.id)
+                    forget(n)
+                    trashed.add(Trashed(n, store.delete(n.id), pinned))
                 }
+            } finally {
+                offerUndo(R.plurals.undo_trashed, trashed.size) { runThenReload { untrash(trashed) } }
             }
-            .show()
+        }
+    }
+
+    /** Puts trashed notes back with their reminders, pinned notifications and widgets. */
+    private fun untrash(list: List<Trashed>) {
+        list.each { t ->
+            val n = t.note
+            val back = store.restore(t.trashId)
+            if (back != n.id) Widgets.followNewId(this, n.id, back)
+            if (t.pinned && !n.meta.vault) Reminders.pinNotification(this, back, n.title, Markdown.plain(n.preview))
+            if (n.meta.remind > System.currentTimeMillis()) {
+                val title = if (n.meta.vault) getString(R.string.locked_note) else n.title
+                Reminders.schedule(this, back, title, n.meta.remind)
+            }
+        }
     }
 
     private fun restoreSelected() {
@@ -813,6 +985,7 @@ class MainActivity : Activity() {
         val intent = Intent(this, EditorActivity::class.java)
         if (id != null) {
             intent.putExtra(EditorActivity.EXTRA_ID, id)
+            if (query.isNotBlank()) intent.putExtra(EditorActivity.EXTRA_FIND, query.trim())
         } else if (filter.startsWith(PREFIX_BOOK)) {
             intent.putExtra(EditorActivity.EXTRA_FOLDER, filter.removePrefix(PREFIX_BOOK))
         }
@@ -1314,15 +1487,29 @@ class MainActivity : Activity() {
                 dot.visibility = View.GONE
             }
             val titleView = titleRow.getChildAt(1) as TextView
-            titleView.text = if (isLocked) "🔒 " + getString(R.string.locked_note) else note.title.ifBlank { "…" }
+            val searching = query.isNotBlank() && !isLocked
+            titleView.text = when {
+                isLocked -> "🔒 " + getString(R.string.locked_note)
+                searching -> highlight(note.title.ifBlank { "…" }, around = false)
+                else -> note.title.ifBlank { "…" }
+            }
             titleView.textSize = 16f * scale
 
             val preview = card.getChildAt(1) as TextView
-            preview.text = Markdown.plain(note.preview)
+            // While searching, show the part of the note where the words were found.
+            preview.text = if (searching) {
+                highlight(Markdown.plain(note.body.take(SNIPPET_SCAN)).replace(NEWLINES, " ").trim(), around = true)
+            } else {
+                Markdown.plain(note.preview)
+            }
             preview.textSize = 13f * scale
-            preview.maxLines = if (lines > 0) lines else 1
-            preview.visibility =
-                if (isLocked || lines == 0 || note.preview.isEmpty()) View.GONE else View.VISIBLE
+            preview.maxLines = if (searching) maxOf(lines, 2) else if (lines > 0) lines else 1
+            preview.visibility = when {
+                isLocked -> View.GONE
+                searching -> if (preview.text.isNullOrBlank()) View.GONE else View.VISIBLE
+                lines == 0 || note.preview.isEmpty() -> View.GONE
+                else -> View.VISIBLE
+            }
 
             val parts = ArrayList<String>()
             if (note.isConflict) parts.add("⚠ " + getString(R.string.conflict_label).uppercase())
@@ -1410,6 +1597,19 @@ class MainActivity : Activity() {
         private const val REQ_EXPORT_ALL = 44
         private const val REQ_BACKUP_FOLDER = 45
         private const val REFRESH_MS = 15_000L
+        private const val UNDO_MS = 6_000L
+        /** Characters kept before the first search word in a card's snippet. */
+        private const val SNIPPET_LEAD = 24
+        /** Only the start of a very long note is searched for the snippet shown on its card. */
+        private const val SNIPPET_SCAN = 20_000
+        private const val SNIPPET_MAX = 400
+        private val SPACES = Regex("\\s+")
+        private val NEWLINES = Regex("\\s*\\n+\\s*")
+        private val MARKS = Regex("\\p{Mn}+")
+
+        /** Lower case without accents, so "cafe" finds "Café". */
+        fun fold(s: String): String =
+            MARKS.replace(Normalizer.normalize(s, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)
         private const val KEY_FILTER = "filter"
         private const val KEY_SEARCHING = "searching"
         private const val KEY_QUERY = "query"
